@@ -197,8 +197,8 @@ function PushPanel({ push, canAct, busy, name, onRefresh, onCancel, supportsCanc
   )
 }
 
-type FileChange = { refId: string; productCode: string; size: string; before: { designLink: string; urlMockup: string }; after: { designLink: string; urlMockup: string } }
-type FilePlan = { supplierOrderCode: string | null; remoteStatus: string; changes: FileChange[]; skipped: string[]; blockers: string[]; changeHash: string }
+type FileChange = { refId: string; productCode: string; size: string; supplierOrderCode?: string; before: { designLink: string; urlMockup: string }; after: { designLink: string; urlMockup: string } }
+type FilePlan = { supplierOrderCode: string | null; remoteStatus: string; orders?: Array<{ supplierOrderCode: string; remoteStatus: string }>; changes: FileChange[]; skipped: string[]; blockers: string[]; changeHash: string }
 
 function ToadditFileUpdate({ base, disabled, onDone }: { base: string; disabled: boolean; onDone: (message: string) => void }) {
   const [plan, setPlan] = useState<FilePlan | null>(null)
@@ -233,7 +233,9 @@ function ToadditFileUpdate({ base, disabled, onDone }: { base: string; disabled:
       {err && <Note tone="bad" icon="error">{err}</Note>}
       {plan && (
         <div className="flex flex-col gap-sm">
-          <span className="text-body-sm text-on-surface-variant">Đơn ROS {plan.supplierOrderCode ?? ''} đang: <b>{plan.remoteStatus}</b></span>
+          {(plan.orders ?? [{ supplierOrderCode: plan.supplierOrderCode ?? '', remoteStatus: plan.remoteStatus }]).map(o => (
+            <span key={o.supplierOrderCode} className="text-body-sm text-on-surface-variant">Đơn ROS <span className="font-mono">{o.supplierOrderCode}</span> đang: <b>{o.remoteStatus}</b></span>
+          ))}
           {plan.blockers.length > 0 && <Note tone="bad" icon="block"><b>Chưa cập nhật được</b><ul className="list-disc pl-md">{plan.blockers.map((m, i) => <li key={i}>{m}</li>)}</ul></Note>}
           {plan.skipped.length > 0 && <Note tone="warn" icon="info"><ul className="list-disc pl-md">{plan.skipped.map((m, i) => <li key={i}>{m}</li>)}</ul></Note>}
           {plan.changes.length === 0 && plan.blockers.length === 0 && <Note tone="ok" icon="check_circle">File in và mockup đang giống lần gửi — không có gì để cập nhật.</Note>}
@@ -241,7 +243,7 @@ function ToadditFileUpdate({ base, disabled, onDone }: { base: string; disabled:
             <ul className="flex flex-col gap-xs text-body-sm">
               {plan.changes.map(c => (
                 <li key={c.refId} className="flex items-center gap-sm flex-wrap">
-                  <b className="font-mono">{c.refId}</b><span className="text-on-surface-variant">{c.productCode} · {c.size}</span>
+                  <b className="font-mono">{c.refId}</b><span className="text-on-surface-variant">{c.productCode} · {c.size}{(plan.orders?.length ?? 0) > 1 && c.supplierOrderCode ? ` · ${c.supplierOrderCode}` : ''}</span>
                   <span>File in: {c.after.designLink === c.before.designLink ? 'giữ nguyên' : link(c.after.designLink, 'file mới')}</span>
                   <span>Mockup: {c.after.urlMockup === c.before.urlMockup ? 'giữ nguyên' : link(c.after.urlMockup, 'mockup mới')}</span>
                 </li>

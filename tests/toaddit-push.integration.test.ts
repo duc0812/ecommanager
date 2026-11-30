@@ -17,7 +17,7 @@ const VARIANT = toadditVariantId('FZH56', 'ONESIZE'), OTHER = toadditVariantId('
 let storeId = '', adminToken = '', superToken = '', seq = 0, creates = 0
 let remote: any[] = [], catalog: any[] = [], calls: Array<{ path: string; body: any; key: string }> = []
 let mode: 'ok' | 'timeout' | 'denied' | 'business-error' | 'bad-id' | 'wrong-readback' = 'ok'
-let cancelRefused = false, wrongCancelId = false, updateMode: 'ok' | 'refused' | 'timeout' = 'ok'
+let cancelRefused = false, wrongCancelId = false, updateMode: 'ok' | 'refused' | 'timeout' = 'ok', refuseUpdateId: number | null = null
 const response = (data: any, page?: any) => ({ status: 200, text: JSON.stringify({ code: 0, success: 1, data, ...(page ? { page } : {}) }) })
 async function makeOrder(opts: { foreign?: boolean; approved?: boolean; qty?: number; mockup?: boolean } = {}) {
   const id = `toaddit-order-${++seq}`
@@ -59,7 +59,7 @@ beforeEach(async () => {
   process.env.NEXT_PUBLIC_APP_URL = 'https://app.example.com'
   await saveToadditSettings({ apiKey: KEY, shippingMethod: '1' })
   await prisma.supplierProduct.update({ where: { supplierId_sku: { supplierId: SUP, sku: 'TD-BASE' } }, data: { apiSku: VARIANT, apiShipClass: null } })
-  creates = 0; calls = []; remote = []; mode = 'ok'; cancelRefused = false; wrongCancelId = false; updateMode = 'ok'
+  creates = 0; calls = []; remote = []; mode = 'ok'; cancelRefused = false; wrongCancelId = false; updateMode = 'ok'; refuseUpdateId = null
   catalog = [{ productName: 'Hobo', status: 1, productCodeList: [{ productCode: 'FZH56', colorName: 'White' }], sizeList: [{ sizeName: 'ONESIZE', price: 11 }] },
     { productName: 'Large tote', status: 1, productCodeList: [{ productCode: 'FZH9-L', colorName: 'White' }], sizeList: [{ sizeName: 'ONESIZE', price: 11.5 }] }]
   vi.mocked(postToadditRos).mockImplementation(async (key, path, raw) => {
@@ -86,7 +86,7 @@ beforeEach(async () => {
     }
     if (path === '/api/v1/order/updateOrderItem') {
       if (updateMode === 'timeout') throw new Error('lost response')
-      if (updateMode === 'refused') return { status: 200, text: JSON.stringify({ code: 1003000, success: 0, message: 'Order in production' }) }
+      if (updateMode === 'refused' || body.id === refuseUpdateId) return { status: 200, text: JSON.stringify({ code: 1003000, success: 0, message: 'Order in production' }) }
       expect(typeof body.id).toBe('number')
       // Live ROS 11/30/2026: an item without sku/productCode/size/quantity is refused as "System error", despite the doc marking them optional.
       if (body.itemList.some((i: any) => !i.sku || !i.productCode || !i.size || typeof i.quantity !== 'number')) return { status: 200, text: JSON.stringify({ code: 500, success: 0, message: 'System error' }) }
@@ -369,6 +369,50 @@ describe('Toaddit ROS API integration', () => {
     updateMode = 'ok'
     await updateToadditFiles(id, { changeHash: fresh.changeHash, userId: null })
     expect(JSON.parse((await pushRow(id)).requestJson).fileUpdates).toHaveLength(1)
+  })
+  it('re-points a line held by an older send of a split order and skips a locked send beside an editable one', async () => {
+    const id = await makeOrder()
+    const line2 = `${id}-line2`
+    await prisma.orderLine.create({ data: { orderId: id, shopifyLineId: line2, sku: 'SELLER-DESIGN-2', productTitle: 'Toaddit Bag 2', qty: 1, unitPrice: 30, linePosition: 2,
+      resolvedSupplierId: SUP, resolvedSupplierSku: 'TD-BASE', imageUrl: 'https://cdn.shopify.com/listing-2.png', designDriveLink: '/api/design-studio/file/placeholder-2' } })
+    const task2 = await prisma.designTask.create({ data: { orderId: id, shopifyLineId: line2, taskKey: `TDTEST${1000 + seq}_2`, status: 'REVIEW' } })
+    const art = (line: string, v: number, kind: 'PRINT' | 'MOCKUP' = 'PRINT') => prisma.designArtwork.create({ data: { orderId: id, shopifyLineId: line, kind, printArea: kind === 'PRINT' ? 'Print' : 'Preview', version: v, fileName: `${kind}-v${v}.png`, storagePath: `fixture/${line}-${kind}-v${v}.png`, mimeType: 'image/png', size: 100, widthPx: 1000, heightPx: 1000 } })
+    await art(line2, 1); await art(line2, 1, 'MOCKUP')
+    await send(id)
+    await prisma.designTask.update({ where: { id: task2.id }, data: { status: 'DONE' } })
+    await send(id)
+    const pushes = await prisma.supplierOrderPush.findMany({ where: { orderId: id, status: 'CREATED' }, orderBy: { createdAt: 'asc' } })
+    expect(pushes).toHaveLength(2)
+    const [first, second] = pushes
+    expect(JSON.parse(first.requestJson).lineIds).toEqual([`${id}-line`])
+    await art(`${id}-line`, 2)
+    const plan = await previewToadditFileUpdate(id)
+    expect(plan.blockers).toEqual([])
+    expect(plan.changes.map(c => [c.refId, c.supplierOrderCode])).toEqual([[`TDTEST${1000 + seq}_1`, first.supplierOrderCode]])
+    expect(plan.orders.map(o => o.supplierOrderCode).sort()).toEqual([first.supplierOrderCode, second.supplierOrderCode].sort())
+    calls = []
+    expect((await updateToadditFiles(id, { changeHash: plan.changeHash, userId: null })).updated).toEqual([`TDTEST${1000 + seq}_1`])
+    const updates = calls.filter(c => c.path === '/api/v1/order/updateOrderItem')
+    expect(updates.map(c => c.body.id)).toEqual([Number(first.supplierInternalId)])
+    const firstAfter = JSON.parse((await prisma.supplierOrderPush.findUniqueOrThrow({ where: { id: first.id } })).requestJson)
+    expect(firstAfter.request.items[0].designLink).toBe(plan.changes[0].after.designLink)
+    expect(JSON.parse((await prisma.supplierOrderPush.findUniqueOrThrow({ where: { id: second.id } })).requestJson).fileUpdates).toBeUndefined()
+    expect((await previewToadditFileUpdate(id)).changes).toEqual([])
+    await art(`${id}-line`, 3); await art(line2, 2)
+    refuseUpdateId = Number(second.supplierInternalId)
+    const both = await previewToadditFileUpdate(id)
+    expect(both.changes).toHaveLength(2)
+    await expect(updateToadditFiles(id, { changeHash: both.changeHash, userId: null })).rejects.toMatchObject({ code: 'UPDATE_FAILED', message: expect.stringContaining(`Đã cập nhật TDTEST${1000 + seq}_1`) })
+    refuseUpdateId = null
+    expect((await previewToadditFileUpdate(id)).changes.map(c => c.refId)).toEqual([`TDTEST${1000 + seq}_2`])
+    remote.find(o => o.id === first.supplierInternalId).status = 42
+    await art(`${id}-line`, 4)
+    const mixed = await previewToadditFileUpdate(id)
+    expect(mixed.changes.map(c => c.refId)).toEqual([`TDTEST${1000 + seq}_2`])
+    expect(mixed.skipped.join(' ')).toContain(`TDTEST${1000 + seq}_1`)
+    expect(mixed.skipped.join(' ')).toContain('Đang sản xuất')
+    remote.find(o => o.id === second.supplierInternalId).status = 42
+    await expect(previewToadditFileUpdate(id)).rejects.toMatchObject({ code: 'REMOTE_LOCKED' })
   })
   it('update-files route previews on dryRun and needs the change hash to write', async () => {
     const id = await makeOrder()

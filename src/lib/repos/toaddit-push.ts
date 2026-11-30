@@ -269,31 +269,52 @@ export async function cancelToadditPush(orderId: string) {
 }
 // ROS re-points an item's links only before production: 14 Need processing, 18 Awaiting review.
 const EDITABLE_REMOTE = [14, 18]
-export type ToadditFileChange = { refId: string; shopifyLineId: string; index: number; itemId: string; sku: string; productCode: string; size: string; quantity: number; before: FileLinks; after: FileLinks }
+export type ToadditFileChange = { refId: string; shopifyLineId: string; index: number; itemId: string; sku: string; productCode: string; size: string; quantity: number; supplierOrderCode: string; before: FileLinks; after: FileLinks }
+type FileOrder = NonNullable<Awaited<ReturnType<typeof loadOrderForPush>>>
+type PushFilePlan = { push: PushRow; snapshot: Snapshot; remote: ToadditOrder; editable: boolean; changes: ToadditFileChange[]; skipped: string[]; blockers: string[]; pendingRefs: string[] }
+const editableRemote = (remote: ToadditOrder) => remote.status !== null && EDITABLE_REMOTE.includes(remote.status)
+const lockedMessage = (remote: ToadditOrder) => `Đơn ROS ${remote.code} đang "${toadditStatus(remote)}" — chỉ sửa file qua API khi đơn còn Cần xử lý hoặc Chờ duyệt; liên hệ xưởng để đổi file`
+// An order sent in parts has one live ROS order per send; every one of them is planned, not just the newest.
 export async function planToadditFileUpdate(orderId: string) {
   const supplier = await findToadditSupplier()
-  const push = supplier ? await latestPush(orderId, supplier.id, ['SENDING', 'CREATED']) : null
-  if (!push) throw new PushError('Đơn không có lần gửi Toaddit đang hiệu lực', 404, 'NOT_FOUND')
-  if (push.status === 'SENDING') throw new PushError('Chưa rõ kết quả gửi — cập nhật trạng thái trước khi sửa file', 409, 'UNKNOWN_RESULT')
-  const account = await toadditAccount(), snapshot = accountCheck(push, account)
-  const remote = await findToadditOrder(account, push.externalOrderId)
-  if (!remote) throw new PushError('Không tìm thấy đơn bên ROS — chưa sửa file', 409, 'REMOTE_MISMATCH')
-  verifyRemote(remote, snapshot, push.supplierInternalId)
-  if (remote.status === null || !EDITABLE_REMOTE.includes(remote.status)) {
-    throw new PushError(`Đơn ROS đang "${toadditStatus(remote)}" — chỉ sửa file qua API khi đơn còn Cần xử lý hoặc Chờ duyệt; liên hệ xưởng để đổi file`, 409, 'REMOTE_LOCKED')
-  }
+  const pushes = supplier ? await prisma.supplierOrderPush.findMany({ where: { orderId, supplierId: supplier.id, status: { in: ['SENDING', 'CREATED'] } }, orderBy: { createdAt: 'desc' } }) : []
+  if (!pushes.length) throw new PushError('Đơn không có lần gửi Toaddit đang hiệu lực', 404, 'NOT_FOUND')
+  if (pushes.some(p => p.status === 'SENDING')) throw new PushError('Chưa rõ kết quả gửi — cập nhật trạng thái trước khi sửa file', 409, 'UNKNOWN_RESULT')
+  const account = await toadditAccount()
   const order = await loadOrderForPush(orderId)
   if (!order) throw new PushError('Không tìm thấy đơn', 404, 'NOT_FOUND')
   let baseUrl: string
   try { baseUrl = requirePublicBaseUrl() }
   catch (e: any) { if (e instanceof PublicUrlError) throw new PushError(e.message, 500, 'PUBLIC_URL'); throw e }
   const keys = lineKeysOf(order.shopifyOrderNumber, order.lines)
+  const groups: PushFilePlan[] = []
+  for (const push of pushes) {
+    const snapshot = accountCheck(push, account)
+    const remote = await findToadditOrder(account, push.externalOrderId)
+    if (!remote) throw new PushError(`Không tìm thấy đơn ${push.supplierOrderCode ?? push.externalOrderId} bên ROS — chưa sửa file`, 409, 'REMOTE_MISMATCH')
+    verifyRemote(remote, snapshot, push.supplierInternalId)
+    groups.push({ push, snapshot, remote, editable: editableRemote(remote), ...await planPushFiles(order, keys, baseUrl, snapshot, remote) })
+  }
+  const pending = groups.filter(g => g.pendingRefs.length)
+  if (pending.length && pending.every(g => !g.editable)) throw new PushError(lockedMessage(pending[0].remote), 409, 'REMOTE_LOCKED')
+  for (const g of pending) {
+    if (g.editable) continue
+    g.skipped.push(`${g.pendingRefs.join(', ')}: ${lockedMessage(g.remote)} — giữ file cũ`)
+    g.changes = []; g.blockers = []
+  }
+  const changes = groups.flatMap(g => g.changes), skipped = groups.flatMap(g => g.skipped), blockers = groups.flatMap(g => g.blockers)
+  const changeHash = hashPayload(JSON.stringify(groups.filter(g => g.changes.length).map(g => ({ pushId: g.push.id, remoteId: g.remote.id, changes: g.changes }))))
+  const orders = groups.map(g => ({ supplierOrderCode: g.push.supplierOrderCode ?? g.push.externalOrderId, remoteStatus: toadditStatus(g.remote) }))
+  return { account, groups, changes, skipped, blockers, changeHash, orders }
+}
+async function planPushFiles(order: FileOrder, keys: Map<string, string>, baseUrl: string, snapshot: Snapshot, remote: ToadditOrder) {
+  const supplierOrderCode = remote.code
   const itemKey = (i: any) => JSON.stringify([i.sku, i.productCode, i.size, Number(i.quantity)])
   const remoteItems: any[] = remote.raw.itemList
   const sameKey = new Map<string, number>()
   for (const item of snapshot.request.items) sameKey.set(itemKey(item), (sameKey.get(itemKey(item)) ?? 0) + 1)
   const used = new Set<number>()
-  const changes: ToadditFileChange[] = [], skipped: string[] = [], blockers: string[] = []
+  const changes: ToadditFileChange[] = [], skipped: string[] = [], blockers: string[] = [], pendingRefs: string[] = []
   for (let index = 0; index < snapshot.request.items.length; index++) {
     const item = snapshot.request.items[index]
     const shopifyLineId = snapshot.lineIds[index]
@@ -314,39 +335,45 @@ export async function planToadditFileUpdate(orderId: string) {
     if ((sameKey.get(itemKey(item)) ?? 0) > 1) lineErrors.push(`${refId}: nhiều dòng cùng SKU, mã, size và số lượng — không xác định được dòng ROS, sửa trực tiếp trên ROS`)
     const itemId = slot >= 0 ? String(remoteItems[slot]?.id ?? '') : ''
     if (!/^[1-9]\d{0,39}$/.test(itemId)) lineErrors.push(`${refId}: ROS không trả ID dòng hàng — chưa sửa được`)
+    pendingRefs.push(refId)
     if (lineErrors.length) { blockers.push(...lineErrors); continue }
-    changes.push({ refId, shopifyLineId, index, itemId, sku: item.sku, productCode: item.productCode, size: item.size, quantity: Number(item.quantity), before, after })
+    changes.push({ refId, shopifyLineId, index, itemId, sku: item.sku, productCode: item.productCode, size: item.size, quantity: Number(item.quantity), supplierOrderCode, before, after })
   }
-  const changeHash = hashPayload(JSON.stringify({ pushId: push.id, remoteId: remote.id, changes }))
-  return { push, account, snapshot, remote, changes, skipped, blockers, changeHash, remoteStatus: toadditStatus(remote) }
+  return { changes, skipped, blockers, pendingRefs }
 }
 export async function previewToadditFileUpdate(orderId: string) {
-  const { changes, skipped, blockers, changeHash, remoteStatus, push } = await planToadditFileUpdate(orderId)
-  return { supplierOrderCode: push.supplierOrderCode, remoteStatus, changes, skipped, blockers, changeHash }
+  const { changes, skipped, blockers, changeHash, orders } = await planToadditFileUpdate(orderId)
+  return { supplierOrderCode: orders[0].supplierOrderCode, remoteStatus: orders[0].remoteStatus, orders, changes, skipped, blockers, changeHash }
 }
 export async function updateToadditFiles(orderId: string, input: { changeHash: string; userId: string | null }) {
   const plan = await planToadditFileUpdate(orderId)
   if (plan.blockers.length) throw new PushError(plan.blockers[0], 422, 'NOT_ELIGIBLE', plan.blockers.map(message => ({ level: 'error' as const, code: 'FILE_UPDATE', message })))
   if (!plan.changes.length) throw new PushError('File in và mockup giống lần gửi — không có gì để cập nhật', 409, 'NO_CHANGE')
   if (input.changeHash !== plan.changeHash) throw new PushError('File hoặc đơn ROS đã đổi — mở lại bản xem trước cập nhật', 409, 'PAYLOAD_CHANGED')
-  const { push, account, snapshot, remote, changes } = plan
-  try {
-    await updateToadditOrderItems(account, remote.id, changes.map(c => ({ itemId: c.itemId, sku: c.sku, productCode: c.productCode, size: c.size, quantity: c.quantity, ...c.after })))
-  } catch (e: any) {
-    const unknown = !(e instanceof ToadditError) || e.unknownOutcome
-    await prisma.supplierOrderPush.update({ where: { id: push.id }, data: { error: `Sửa file ROS ${unknown ? 'chưa rõ kết quả' : 'bị từ chối'}: ${e.message}${unknown ? ' — kiểm tra file trên ROS rồi bấm cập nhật lại' : ''}` } })
-    throw new PushError(e.message, unknown ? 504 : 502, unknown ? 'UNKNOWN_RESULT' : 'UPDATE_FAILED')
+  const updated: string[] = []
+  // Oldest send first; a failure stops the rest. Sends already re-pointed are recorded, so pressing again only resends what is left.
+  for (const { push, snapshot, remote, changes } of plan.groups.filter(g => g.changes.length).reverse()) {
+    const code = push.supplierOrderCode ?? push.externalOrderId
+    try {
+      await updateToadditOrderItems(plan.account, remote.id, changes.map(c => ({ itemId: c.itemId, sku: c.sku, productCode: c.productCode, size: c.size, quantity: c.quantity, ...c.after })))
+    } catch (e: any) {
+      const unknown = !(e instanceof ToadditError) || e.unknownOutcome
+      await prisma.supplierOrderPush.update({ where: { id: push.id }, data: { error: `Sửa file ROS ${unknown ? 'chưa rõ kết quả' : 'bị từ chối'}: ${e.message}${unknown ? ' — kiểm tra file trên ROS rồi bấm cập nhật lại' : ''}` } })
+      const done = updated.length ? `Đã cập nhật ${updated.join(', ')}; ` : ''
+      throw new PushError(`${done}mã ${code}: ${e.message}`, unknown ? 504 : 502, unknown ? 'UNKNOWN_RESULT' : 'UPDATE_FAILED')
+    }
+    const items = snapshot.request.items.map((item, i) => {
+      const c = changes.find(x => x.index === i)
+      return c ? { ...item, ...c.after } : item
+    })
+    const log: FileUpdateLog = { at: new Date().toISOString(), userId: input.userId, items: changes.map(c => ({ refId: c.refId, itemId: c.itemId, before: c.before, after: c.after })) }
+    const next: Snapshot = { ...snapshot, request: { ...snapshot.request, items }, fileUpdates: [...(snapshot.fileUpdates ?? []), log] }
+    await prisma.supplierOrderPush.update({ where: { id: push.id }, data: { requestJson: JSON.stringify(next), error: null } })
+    const refIds = changes.map(c => c.refId)
+    updated.push(...refIds)
+    await logHandoffEvent(orderId, `Cập nhật file in sang Toaddit ROS — mã ${code}: ${refIds.join(', ')}`, input.userId)
   }
-  const items = snapshot.request.items.map((item, i) => {
-    const c = changes.find(x => x.index === i)
-    return c ? { ...item, ...c.after } : item
-  })
-  const log: FileUpdateLog = { at: new Date().toISOString(), userId: input.userId, items: changes.map(c => ({ refId: c.refId, itemId: c.itemId, before: c.before, after: c.after })) }
-  const next: Snapshot = { ...snapshot, request: { ...snapshot.request, items }, fileUpdates: [...(snapshot.fileUpdates ?? []), log] }
-  await prisma.supplierOrderPush.update({ where: { id: push.id }, data: { requestJson: JSON.stringify(next), error: null } })
-  const refIds = changes.map(c => c.refId)
-  await logHandoffEvent(orderId, `Cập nhật file in sang Toaddit ROS — mã ${push.supplierOrderCode ?? push.externalOrderId}: ${refIds.join(', ')}`, input.userId)
-  return { updated: refIds, push: await viewOf(push.id) }
+  return { updated, push: await viewOf(plan.groups[0].push.id) }
 }
 export async function syncToadditTracking() {
   const [supplier, settings] = await Promise.all([findToadditSupplier(), getToadditSettings()])
