@@ -1,4 +1,4 @@
-import { customerReplyTiming } from '@/lib/cs/reply-timing'
+import { formatAgentReply, textToHtml } from '@/lib/cs/customer-reply'
 import { prisma } from '@/lib/db'
 import type { CsReview } from '@/generated/prisma/client'
 import type { JmReview, JudgemeClient } from '@/lib/cs/judgeme'
@@ -87,7 +87,7 @@ export async function draftForReview(reviewId: string, deps: { llm: Llm; now?: D
     schema: ReviewDraftSchema,
     schemaName: 'review_draft',
   }), now)
-  output.body = customerReplyTiming(output.body)
+  output.body = formatAgentReply(output.body)
   await prisma.csReview.update({ where: { id: reviewId }, data: { caseType: output.caseType, draftSubject: output.subject, draftBody: output.body } })
   return { ...output, blocked: guardDraft(output.body, output.subject) }
 }
@@ -144,11 +144,12 @@ async function park(review: CsReview, orderNumber: string | null, reason: string
 
 async function send(review: CsReview, emailConfigId: number, fd: ProcessDeps['fd'], now: Date): Promise<void> {
   const email = review.reviewerEmail!
+  const body = formatAgentReply(review.draftBody!)
   const sent = await fd.outboundEmail({
-    email, subject: review.draftSubject!, description: toHtml(customerReplyTiming(review.draftBody!)), email_config_id: emailConfigId, status: 6, priority: 2,
+    email, subject: review.draftSubject!, description: textToHtml(body), email_config_id: emailConfigId, status: 6, priority: 2,
     tags: [REVIEW_TAG], custom_fields: { cf_order_id: review.orderNumber! },
   })
-  await prisma.csReview.update({ where: { id: review.id }, data: { status: 'SENT', fdTicketId: sent.id, sentAt: now } })
+  await prisma.csReview.update({ where: { id: review.id }, data: { status: 'SENT', draftBody: body, fdTicketId: sent.id, sentAt: now } })
   const task = review.taskId ? await prisma.csTask.findUnique({ where: { id: review.taskId }, select: { status: true } }) : null
   if (task) {
     await prisma.csTask.update({
@@ -165,7 +166,6 @@ async function fail(review: CsReview, err: unknown): Promise<void> {
   await prisma.csReview.update({ where: { id: review.id }, data: { failCount, matchNote: `Lỗi: ${message}`, ...(failCount >= MAX_FAILURES ? { status: 'ERROR' } : {}) } })
 }
 
-const toHtml = (text: string) => text.trim().split(/\n{2,}/).map(p => `<p>${p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`).join('')
 
 // Owner 11/08: every published 1★ review gets one email asking what went wrong, unless the customer is already talking to
 // us, the order was refunded, or we cannot tell who they are; those wait on the board for the owner.

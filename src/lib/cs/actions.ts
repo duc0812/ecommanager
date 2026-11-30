@@ -1,4 +1,5 @@
-import { customerReplyTiming } from '@/lib/cs/reply-timing'
+export { textToHtml } from '@/lib/cs/customer-reply'
+import { formatAgentReply, textToHtml } from '@/lib/cs/customer-reply'
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/db'
 import type { CsAnalysis, CsMessage, CsTicket } from '@/generated/prisma/client'
@@ -17,7 +18,8 @@ const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 export function replySource(body: string, draft: string | null): 'OWN' | 'DRAFT_EDITED' | 'DRAFT_UNCHANGED' {
   if (!draft) return 'OWN'
-  return squash(body) === squash(draft) ? 'DRAFT_UNCHANGED' : 'DRAFT_EDITED'
+  const sent = squash(body)
+  return sent === squash(draft) || sent === squash(formatAgentReply(draft)) ? 'DRAFT_UNCHANGED' : 'DRAFT_EDITED'
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -25,10 +27,6 @@ const ticketUrl = (appUrl: string, ticket: Pick<CsTicket, 'id'>) => `${appUrl.re
 
 export function analysisHash(a: Pick<CsAnalysis, 'inputHash' | 'urgency' | 'category'>, orderNumber: string | null = null): string {
   return createHash('sha1').update([a.category, a.urgency, orderNumber ?? '', a.inputHash].join('|')).digest('hex')
-}
-
-export function textToHtml(text: string): string {
-  return text.trim().split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')
 }
 
 function factsOf(a: Pick<CsAnalysis, 'outputJson'>): string[] {
@@ -110,7 +108,7 @@ async function storeOutgoing(ticket: CsTicket, fdId: number, author: 'AGENT' | '
 export async function autoReply(fd: Pick<FreshdeskClient, 'reply' | 'update'>, ticket: CsTicket, a: CsAnalysis, now = new Date(), opts: { afterHours?: boolean } = {}): Promise<CsMessage> {
   if (!a.draftReply) throw new Error('autoReply called without a draft')
   const followUp = !!opts.afterHours && a.needsHuman
-  const body = customerReplyTiming(a.draftReply)
+  const body = formatAgentReply(a.draftReply)
   const sent = await fd.reply(ticket.fdTicketId, textToHtml(body))
   const existingTags = ticketTags(ticket.fdTags)
   const wanted = opts.afterHours ? ['em-auto-replied', 'em-after-hours'] : ['em-auto-replied']

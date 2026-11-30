@@ -170,6 +170,7 @@ describe('runAgentCycle', () => {
       const replies = d.fd.calls.filter(x => x.kind === 'reply')
       expect(replies.map(r => r.id)).toEqual([119])
       expect(replies[0].payload).toContain('personally reply as soon as possible')
+      expect(replies[0].payload).toContain('For a faster reply, visit <a href="https://litzzy.com">https://litzzy.com</a> and use the chat button to message us.')
       const tagUpdates = d.fd.calls.filter(x => x.kind === 'update' && x.id === 119 && x.payload.tags)
       expect(tagUpdates.at(-1)!.payload.tags).toEqual(expect.arrayContaining(['em-human-only', 'em-auto-replied', 'em-after-hours']))
       expect(c.texts.some(t => t.includes('người thật') && t.includes('#119'))).toBe(true)

@@ -1,4 +1,4 @@
-import { customerReplyTiming } from '@/lib/cs/reply-timing'
+import { formatAgentReply } from '@/lib/cs/customer-reply'
 import { overdueCustomer } from '@/lib/cs/overdue'
 import { prepareResendForComplaint } from '@/lib/cs/resend-orders'
 import { createHash } from 'crypto'
@@ -61,7 +61,7 @@ export async function analyzeTicket(ticketId: string, deps: { llm: Llm; now?: Da
     model: settings.model,
   }), now)
 
-  if (output.draftReply) output.draftReply = customerReplyTiming(output.draftReply)
+  if (output.draftReply) output.draftReply = formatAgentReply(output.draftReply)
   const customerCount = ticket.messages.filter(m => m.author === 'CUSTOMER').length
   const replies = ticket.messages.filter(m => (m.author === 'STAFF' || m.author === 'AGENT' || m.author === 'SYSTEM') && !m.private)
   const lastReplyAt = replies.at(-1)?.createdAt ?? null

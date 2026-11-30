@@ -127,6 +127,7 @@ describe('draftForReview', () => {
     const after = await prisma.csReview.findUniqueOrThrow({ where: { id: row.id } })
     expect(after).toMatchObject({ caseType: 'NOT_RECEIVED', draftSubject: 'Your Stwa shirt' })
     expect(after.draftBody).toContain('We saw the review')
+    expect(after.draftBody).toContain('use the chat button to message us.')
   })
 })
 

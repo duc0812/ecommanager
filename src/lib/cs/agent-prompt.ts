@@ -74,7 +74,7 @@ export function buildSystemPrompt(cases: Pick<CsCase, 'id' | 'title' | 'category
    Never a generic "sorry for the inconvenience" in either case.
 3. Say what we are doing, concretely: what is being made or sent, to which address, when it leaves, and that the tracking number will be emailed as soon as it ships. If a decision is still with the team, say what we are checking and say we will get back to them as soon as possible. Never give a fixed response deadline, including one from an earlier email or a case example.
 4. If we need something from them, one clear ask with the reason.
-5. Close with reassurance: we will keep following this order until it is in their hands, and we reply as soon as possible to anything they need — then "Warm regards," and "Litzzy Support".
+5. The tool inserts the invitation to use chat for a faster reply before the signature. Leave that sentence to the tool. Close with reassurance: we will keep following this order until it is in their hands, and we reply as soon as possible to anything they need — then "Warm regards," and "Litzzy Support".
 Length 90–160 words, 3–5 short paragraphs, warm and specific; never a bare list of facts, never a one-liner.
 
 ## Customer asks for a person

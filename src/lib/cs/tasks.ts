@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db'
+import { formatAgentReply } from '@/lib/cs/customer-reply'
 import type { Prisma, CsReview, CsTask, CsTaskEvent, CsTicket } from '@/generated/prisma/client'
 import { releaseVerifiedDesign } from '@/lib/cs/custom-verify'
 import { OPEN_STATUSES, TASK_DEPTS, TASK_META, TASK_STATUSES, TASK_TYPES, DEPT_LABELS, type TaskDept, type TaskStatus, type TaskType } from '@/lib/cs/task-labels'
@@ -118,7 +119,11 @@ const REVIEW_SELECT = { id: true, judgemeId: true, rating: true, title: true, bo
 async function reviewsFor(ids: (string | null)[]): Promise<Map<string, TaskReview>> {
   const wanted = ids.filter((x): x is string => !!x)
   if (!wanted.length) return new Map()
-  return new Map((await prisma.csReview.findMany({ where: { id: { in: wanted } }, select: REVIEW_SELECT })).map(r => [r.id, r]))
+  const reviews = await prisma.csReview.findMany({ where: { id: { in: wanted } }, select: REVIEW_SELECT })
+  for (const r of reviews) {
+    if (r.status === 'DRAFTED' && r.draftBody) r.draftBody = formatAgentReply(r.draftBody)
+  }
+  return new Map(reviews.map(r => [r.id, r]))
 }
 
 export async function listTasks(filter: { dept?: string; type?: string; doneSince?: Date }): Promise<TaskRow[]> {

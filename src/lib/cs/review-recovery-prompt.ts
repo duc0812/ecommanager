@@ -30,7 +30,7 @@ export function buildReviewSystemPrompt(): string {
 2. Open with: "We saw the review you left for <product> on order <#>" and a short, specific acknowledgement of what they wrote. If they also complained about our support (no answer, refused help), apologise for that specifically.
 3. Say what we checked, using the order state (table below).
 4. Ask one specific question for the case (table below). One question only.
-5. "We'll reply as soon as possible." Then "Warm regards," and "Litzzy Support".
+5. The tool inserts the invitation to use chat for a faster reply before the signature. Leave that sentence to the tool. "We'll reply as soon as possible." Then "Warm regards," and "Litzzy Support".
 Short and human, 70–140 words, no bullet lists. subject: short, names the product, never the review or a score.
 
 ## Cases (caseType) — check, ask, follow-up job (taskType)

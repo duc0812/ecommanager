@@ -1,4 +1,4 @@
-import { customerReplyTiming } from '@/lib/cs/reply-timing'
+import { formatAgentReply } from '@/lib/cs/customer-reply'
 import { resendForOrder } from '@/lib/cs/resend-orders'
 import { prisma } from '@/lib/db'
 import type { CsAnalysis, CsCase, CsDirective, CsMessage, CsReplyReview, CsTask, CsTicket } from '@/generated/prisma/client'
@@ -112,7 +112,7 @@ export async function ticketDetail(id: string): Promise<TicketDetail | null> {
   if (!ticket) return null
   const { messages, analyses, ...rest } = ticket
   const analysis = analyses[0] ?? null
-  if (analysis?.draftReply) analysis.draftReply = customerReplyTiming(analysis.draftReply)
+  if (analysis?.draftReply) analysis.draftReply = formatAgentReply(analysis.draftReply)
   const order = await buildOrderContext({
     subject: ticket.subject,
     texts: messages.filter(m => m.author === 'CUSTOMER').map(m => m.bodyText),
