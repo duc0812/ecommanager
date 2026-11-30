@@ -62,6 +62,20 @@ it('reminds internally once at 24h, including after a bot acknowledgement, and r
   expect(notify).toHaveBeenCalledTimes(2)
 })
 
+it('groups a backlog in one Telegram notice and records every ticket separately', async () => {
+  const second = await prisma.csTicket.create({ data: { fdTicketId: 80212, subject: 'Waiting', fdStatus: 2, fdPriority: 1, fdCreatedAt: start, fdUpdatedAt: start, lastCustomerAt: start,
+    messages: { create: { author: 'CUSTOMER', createdAt: start, bodyText: 'Hello' } } } })
+  try {
+    const notify = vi.fn().mockResolvedValue({ ok: true })
+    await remindOverdue(notify, 'https://example.test', later(25))
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0][0]).toContain('#80211')
+    expect(notify.mock.calls[0][0]).toContain('#80212')
+    await remindOverdue(notify, 'https://example.test', later(26))
+    expect(notify).toHaveBeenCalledTimes(1)
+  } finally { await prisma.csTicket.delete({ where: { id: second.id } }) }
+})
+
 it('retries a failed Telegram delivery and skips resolved tickets', async () => {
   const notify = vi.fn().mockResolvedValueOnce({ skipped: true }).mockResolvedValue({ ok: true })
   await expect(remindOverdue(notify, '', later(25))).rejects.toThrow('Telegram')

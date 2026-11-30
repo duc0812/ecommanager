@@ -35,9 +35,28 @@ export async function remindOverdue(notifier: Notifier, appUrl: string, now: Dat
   const open = { fdStatus: { notIn: [4, 5] }, resolvedInTool: false }
   const tickets = await prisma.csTicket.findMany({
     where: { ...open, OR: [{ category: null }, { category: { not: 'SPAM' } }], messages: { some: { author: 'CUSTOMER', private: false, createdAt: { lte: new Date(now.getTime() - DAY) } } } },
-    select: { ...overdueSelect, overdueNotifiedFor: true },
+    select: { ...overdueSelect, overdueNotifiedFor: true }, orderBy: { lastCustomerAt: 'desc' },
   })
-  let failed = 0
+  const batch: { id: string; fdTicketId: number; waitingId: string }[] = []
+  let sent = 0
+  async function sendBatch() {
+    const ids = batch.map(t => t.id)
+    const entries = batch.map(t => appUrl
+      ? `<a href="${appUrl.replace(/\/$/, '')}/cs/${t.id}">#${t.fdTicketId}</a>`
+      : `#${t.fdTicketId}`)
+    try {
+      const result = await notifier(`⏰ ${batch.length} ticket đã chờ nhân sự trả lời ít nhất 24 giờ.\n${entries.join(' · ')}`)
+      if (result && typeof result === 'object' && (('skipped' in result && result.skipped) || ('error' in result && result.error))) throw new Error('Telegram')
+      await prisma.$transaction(batch.map(t => prisma.csTicket.updateMany({
+        where: { id: t.id, overdueClaimedAt: now }, data: { overdueNotifiedFor: t.waitingId, overdueClaimedAt: null },
+      })))
+    } catch {
+      await prisma.csTicket.updateMany({ where: { id: { in: ids }, overdueClaimedAt: now }, data: { overdueClaimedAt: null } })
+      throw new Error('Telegram chưa gửi được thông báo quá hạn')
+    }
+    sent++
+    batch.length = 0
+  }
   for (const t of tickets) {
     const waiting = overdueCustomer(t.messages, handledThrough(t), now)
     if (!waiting || t.overdueNotifiedFor === waiting.id) continue
@@ -46,17 +65,9 @@ export async function remindOverdue(notifier: Notifier, appUrl: string, now: Dat
       data: { overdueClaimedAt: now },
     })
     if (!claim.count) continue
-    const where = { id: t.id, overdueClaimedAt: now }
-    try {
-      const url = appUrl.replace(/\/$/, '') + '/cs/' + t.id
-      const link = appUrl ? `\n<a href="${url}">Mở ticket để trả lời khách</a>` : ''
-      const result = await notifier(`⏰ Ticket #${t.fdTicketId} đã chờ nhân sự trả lời 24 giờ.${link}`)
-      if (result && typeof result === 'object' && (('skipped' in result && result.skipped) || ('error' in result && result.error))) throw new Error('Telegram')
-      await prisma.csTicket.updateMany({ where, data: { overdueNotifiedFor: waiting.id, overdueClaimedAt: null } })
-    } catch {
-      failed++
-      await prisma.csTicket.updateMany({ where, data: { overdueClaimedAt: null } })
-    }
+    batch.push({ id: t.id, fdTicketId: t.fdTicketId, waitingId: waiting.id })
+    if (batch.length === 20) await sendBatch()
+    if (sent === 5) break
   }
-  if (failed) throw new Error(`Telegram chưa gửi được ${failed} thông báo quá hạn`)
+  if (batch.length) await sendBatch()
 }
