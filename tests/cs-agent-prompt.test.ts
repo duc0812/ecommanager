@@ -24,8 +24,8 @@ describe('buildSystemPrompt', () => {
     expect(s).toContain('=> Kết luận giả định: Chưa gửi hàng')
     expect(s).toContain('list only the item in question, one line per factory checked, in the order checked')
     expect(s).toContain('never list items the customer already received')
-    expect(s).toContain('1- Email xin lỗi khách và báo sẽ gửi ngay lập tức (bản nháp ở khung Trả lời)')
-    expect(s).toContain('2- Gửi ngay lập tức món còn thiếu:')
+    expect(s).toContain('1- Email xin lỗi khách và báo đang kiểm tra (bản nháp ở khung Trả lời)')
+    expect(s).toContain('2- Kiểm tra và duyệt đơn resend cho món còn thiếu:')
     expect(s).toContain('Never name a factory or supplier to the customer')
   })
   it('writes the summary as three staff lines: the customer, the order, where it stands', () => {
@@ -36,19 +36,19 @@ describe('buildSystemPrompt', () => {
     expect(s).toContain('=> Kết luận giả định: <one short conclusion>')
     expect(s).toContain('The proposal is a numbered list, one action per line: "1- …", "2- …"')
   })
-  it('fixes the reply structure: acknowledge, action with timing, closing promise within 24 hours', () => {
+  it('fixes the reply structure: acknowledge, action with timing, closing promise as soon as possible', () => {
     const s = buildSystemPrompt([], settings).toLowerCase()
-    for (const needle of ['## reply structure', 'first name', 'entirely our', 'put this right', 'frustrated, angry', 'calm', 'do not apologise', 'apologi', 'tracking', 'within 24 hours', 'follow', 'warm regards', '90', 'never open with "you'])
+    for (const needle of ['## reply structure', 'first name', 'entirely our', 'put this right', 'frustrated, angry', 'calm', 'do not apologise', 'apologi', 'tracking', 'as soon as possible', 'follow', 'warm regards', '90', 'never open with "you'])
       expect(s, needle).toContain(needle)
   })
-  it('carries the after-hours rules: carrier contact on stalled tracking, 24-hour confirmation', () => {
+  it('carries the after-hours rules: carrier contact on stalled tracking, confirmation as soon as possible', () => {
     const s = buildSystemPrompt([], settings).toLowerCase()
-    for (const needle of ['## after-hours mode', 'sent to the customer automatically', 'never state an amount', 'contacting the carrier', 'within 24 hours', 'noted the new address', 'needshuman', 'missing case is never a reason', 'needs no answer', 'never ask the customer to repeat'])
+    for (const needle of ['## after-hours mode', 'sent to the customer automatically', 'never state an amount', 'contacting the carrier', 'as soon as possible', 'noted the new address', 'needshuman', 'missing case is never a reason', 'needs no answer', 'never ask the customer to repeat'])
       expect(s, needle).toContain(needle)
   })
   it('gives the agent no authority to offer a resend or refund without an admin decision', () => {
     const s = buildSystemPrompt([], settings).toLowerCase()
-    for (const needle of ['## offers need approval', 'no authority', 'resend', 'refund', 'admin directive', 'library case', 'checking with my supervisor', 'within 24 hours'])
+    for (const needle of ['## offers need approval', 'no authority', 'resend', 'refund', 'admin directive', 'library case', 'checking with my supervisor', 'as soon as possible'])
       expect(s, needle).toContain(needle)
     for (const gone of ['offer options', 'remake and send a replacement at no cost', 'keep the item with a partial credit', 'worth more than one reprint', 'offer them as options'])
       expect(s, gone).not.toContain(gone)
@@ -60,7 +60,7 @@ describe('buildSystemPrompt', () => {
   })
   it('hands the ticket to a person when the customer asks for one or calls out the AI', () => {
     const s = buildSystemPrompt([], settings).toLowerCase()
-    for (const needle of ['## customer asks for a person', 'humanrequested', 'real person', 'automated', 'a member of our support team will personally reply within 24 hours', 'never claim to be a person', 'no longer answers'])
+    for (const needle of ['## customer asks for a person', 'humanrequested', 'real person', 'automated', 'a member of our support team will personally reply as soon as possible', 'never claim to be a person', 'no longer answers'])
       expect(s, needle).toContain(needle)
   })
   it('opens tasks for the team: third-party changes, refunds only once accepted, written in Vietnamese', () => {

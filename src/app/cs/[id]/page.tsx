@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
+import { ResendReview, type ResendView } from '@/components/cs/ResendReview'
 import Sidebar from '@/components/Sidebar'
 import { RoleGate, useCurrentUser } from '@/components/RoleGate'
 import { UrgencyChip, fmtDate, hoursLabel } from '@/components/cs/UrgencyChip'
@@ -30,6 +31,7 @@ type Item = {
   parcel: { trackingNumber: string; carrier: string | null; status: string; lastEvent: string | null; lastEventAt: string | null; deliveredAt: string | null; trackingUrl: string | null; sharedWith: string[] } | null
 }
 type Detail = {
+  resend: ResendView | null
   ticket: { id: string; fdTicketId: number; subject: string; requesterEmail: string | null; requesterName: string | null; orderNumber: string | null; urgency: string | null; category: string | null; sentiment: string | null; needsHuman: boolean; autoReplied: boolean; resolvedInTool: boolean; fdStatus: number; lastCustomerAt: string | null; lastReplyAt: string | null; rootCauseStageOverride: string | null; rootCauseNote: string | null; staffReadAt: string | null; staffReadByName: string | null }
   messages: Message[]
   analysis: Analysis | null
@@ -156,6 +158,7 @@ export default function CsTicketPage() {
         </header>
         {message && <p className="mb-md rounded-lg bg-surface-container px-md py-sm text-body-sm text-on-surface-variant">{message}</p>}
 
+        {detail.resend && <ResendReview key={detail.resend.id} draft={detail.resend} refresh={load} />}
         <div className="grid grid-cols-1 gap-lg xl:grid-cols-[1fr_380px]">
           <section className="min-w-0 space-y-md">
             <div className="rounded-xl border border-outline-variant/20 bg-surface-container-lowest shadow-card">

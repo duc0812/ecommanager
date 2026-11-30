@@ -169,7 +169,7 @@ describe('runAgentCycle', () => {
       await runAgentCycle({ ...d, notifier: c.notifier })
       const replies = d.fd.calls.filter(x => x.kind === 'reply')
       expect(replies.map(r => r.id)).toEqual([119])
-      expect(replies[0].payload).toContain('personally reply within 24 hours')
+      expect(replies[0].payload).toContain('personally reply as soon as possible')
       const tagUpdates = d.fd.calls.filter(x => x.kind === 'update' && x.id === 119 && x.payload.tags)
       expect(tagUpdates.at(-1)!.payload.tags).toEqual(expect.arrayContaining(['em-human-only', 'em-auto-replied', 'em-after-hours']))
       expect(c.texts.some(t => t.includes('người thật') && t.includes('#119'))).toBe(true)

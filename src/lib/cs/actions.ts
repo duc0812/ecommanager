@@ -1,3 +1,4 @@
+import { customerReplyTiming } from '@/lib/cs/reply-timing'
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/db'
 import type { CsAnalysis, CsMessage, CsTicket } from '@/generated/prisma/client'
@@ -109,14 +110,15 @@ async function storeOutgoing(ticket: CsTicket, fdId: number, author: 'AGENT' | '
 export async function autoReply(fd: Pick<FreshdeskClient, 'reply' | 'update'>, ticket: CsTicket, a: CsAnalysis, now = new Date(), opts: { afterHours?: boolean } = {}): Promise<CsMessage> {
   if (!a.draftReply) throw new Error('autoReply called without a draft')
   const followUp = !!opts.afterHours && a.needsHuman
-  const sent = await fd.reply(ticket.fdTicketId, textToHtml(a.draftReply))
+  const body = customerReplyTiming(a.draftReply)
+  const sent = await fd.reply(ticket.fdTicketId, textToHtml(body))
   const existingTags = ticketTags(ticket.fdTags)
   const wanted = opts.afterHours ? ['em-auto-replied', 'em-after-hours'] : ['em-auto-replied']
   const tags = withHumanOnly([...existingTags, ...wanted.filter(t => !existingTags.includes(t))], a)
   const status = followUp ? 3 : 6
   await fd.update(ticket.fdTicketId, { status, tags })
-  const msg = await storeOutgoing(ticket, sent.id, 'AGENT', a.draftReply, false, now, 'AGENT')
-  await prisma.csTicket.update({ where: { id: ticket.id }, data: { autoReplied: true, needsHuman: followUp, fdStatus: status, fdTags: JSON.stringify(tags), lastAgentAt: now } })
+  const msg = await storeOutgoing(ticket, sent.id, 'AGENT', body, false, now, 'AGENT')
+  await prisma.csTicket.update({ where: { id: ticket.id }, data: { autoReplied: true, needsHuman: followUp, fdStatus: status, fdTags: JSON.stringify(tags), lastAgentAt: now, ...(!followUp && { autoHandledAt: now }) } })
   return msg
 }
 

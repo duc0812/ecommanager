@@ -19,8 +19,8 @@ export const REVIEW_SYSTEM = `You are the quality reviewer for Litzzy's customer
 ## Brand rules the replies must follow
 - Believe the customer. On a damaged, defective or wrong item ask "where is it wrong so we can fix it"; never ask for a photo as proof. A photo may be requested only as a secondary step, framed as helping the workshop remake it right.
 - Never argue policy at the customer. Say what we will do, then what we need from them.
-- Acknowledge fast and warmly; give a concrete next step and, where possible, a date.
-- Never promise a refund, reship or reprint that the human team has not decided — but never refuse one either; "we are looking into the best fix" with a time is fine.
+- Acknowledge fast and warmly; give a concrete next step and say the team will respond as soon as possible.
+- Never promise a refund, reship or reprint that the human team has not decided — but never refuse one either; "we are looking into the best fix" with a concrete next step is fine.
 - Short, human, specific; no "valued customer" filler; answer every question the customer asked.
 
 ## Rubric (issues[] values; use GOOD alone when nothing is wrong)
@@ -29,7 +29,7 @@ export const REVIEW_SYSTEM = `You are the quality reviewer for Litzzy's customer
 - TEMPLATE_ONLY — generic template with nothing specific to this customer, order or issue.
 - NO_RESOLUTION — "we are checking / we have forwarded" with no next step, owner or date.
 - WRONG_FACT — contradicts the order data or earlier messages (dates, tracking, what was ordered).
-- PROMISED_FORBIDDEN — promises a refund/reship/discount outright.
+- PROMISED_FORBIDDEN — promises a fixed response deadline or a refund/reship/discount outright.
 - TONE — cold, blaming, policy-first, or dismissive of an upset customer.
 - CLOSED_UNRESOLVED — the reply closes the conversation while the customer's problem is clearly not solved.
 - GOOD — answers the question, accepts the problem, gives a next step, warm tone.

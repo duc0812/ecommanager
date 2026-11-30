@@ -1441,6 +1441,9 @@ model CsTicket {
   lastReplyAt     DateTime?
   lastAnalysisAt  DateTime?
   lastNoteHash    String?
+  overdueNotifiedFor String?
+  overdueClaimedAt DateTime?
+  autoHandledAt    DateTime?
   closedAt        DateTime?
   reopenCount     Int      @default(0)
   fdFirstRespondedAt DateTime?
@@ -1465,6 +1468,22 @@ model CsTicket {
   tasks           CsTask[]
   @@index([needsHuman, urgency, lastCustomerAt])
   @@index([fdUpdatedAt])
+}
+
+// An internal replacement draft stays outside the fulfillment pipeline until staff approve it.
+model CsResendOrder {
+  id              String   @id @default(cuid())
+  sourceOrderId   String   @unique
+  sourceNumber    String
+  ticketId        String
+  snapshotJson    String
+  status          String   @default("PENDING")
+  selectedJson    String?
+  reviewedById    String?
+  reviewedAt      DateTime?
+  shopifyId       String?
+  shopifyNumber   String?
+  createdAt       DateTime @default(now())
 }
 
 // A job a CS ticket needs from someone (fulfillment, design, CS itself): the agent opens it, staff move it through its

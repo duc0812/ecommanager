@@ -4,7 +4,7 @@ import { resolveDatabaseUrl } from '@/lib/database-url'
 import { retryOnBusy } from '@/lib/sqlite-busy'
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient; prismaVersion?: string }
-const SCHEMA_VERSION = 'v98-design-task-order-status-idx'
+const SCHEMA_VERSION = 'v99-cs-resend-review'
 
 function applySqlitePragmas(client: PrismaClient, url: string) {
   if (!url.startsWith('file:')) return

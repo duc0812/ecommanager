@@ -5,13 +5,15 @@ import { llmFor, pickLlmKey, type Llm } from '@/lib/llm/anthropic'
 import { syncTickets } from '@/lib/cs/sync'
 import { analyzeTicket } from '@/lib/cs/analyze'
 import { afterHoursText, analysisHash, autoReply, humanHandoffText, humanRequestedOf, notify, writeBack, type Notifier } from '@/lib/cs/actions'
+import { prepareOpenResends } from '@/lib/cs/resend-orders'
+import { mayAutoReplyNow, remindOverdue } from '@/lib/cs/overdue'
 import { HUMAN_ONLY_TAG } from '@/lib/cs/policy'
 import { ticketTags } from '@/lib/cs/triage'
 import { effectiveMode } from '@/lib/cs/hours'
 import { getCsSecrets, getCsSettings } from '@/lib/cs/settings'
 import { investigateTicket, pendingInvestigations } from '@/lib/cs/root-cause'
 import { openCustomVerifications, sendShopAppVerifications } from '@/lib/cs/custom-verify'
-import { LlmCapReached, withCap } from '@/lib/llm/cap'
+import { LlmCapReached } from '@/lib/llm/cap'
 import { LlmError } from '@/lib/llm/types'
 import { pendingReviews, reviewTicket } from '@/lib/cs/review'
 import { sendTelegramMessage } from '@/lib/telegram'
@@ -65,6 +67,12 @@ export async function runAgentCycle(deps: CycleDeps, opts: { ticketIds?: string[
     ticketsSeen = sync.seen
     if (sync.error) errors.push(`sync: ${sync.error}`)
 
+    if (!opts.ticketIds && !sync.partial && !sync.error) {
+      try { await prepareOpenResends() }
+      catch (err: any) { errors.push('resend: ' + err.message) }
+      try { await remindOverdue(deps.notifier, deps.appUrl, now) }
+      catch (err: any) { errors.push(err.message) }
+    }
     if (sync.partial) partialNote = 'còn ticket chưa lấy hết, lượt sau tiếp tục'
     const open = (await prisma.csTicket.findMany({ where: { fdStatus: { notIn: [4, 5] }, resolvedInTool: false }, select: { id: true } })).map(t => t.id)
     let targets: string[]
@@ -102,7 +110,7 @@ export async function runAgentCycle(deps: CycleDeps, opts: { ticketIds?: string[
           const gate = JSON.parse(analysis.gateJson || '{}')
           const afterHours = gate.mode === 'AFTER_HOURS'
           const sendable = afterHours ? analysis.autoReplyEligible : (!analysis.needsHuman && !before.autoReplied)
-          if (opts.autoReply !== false && fresh && gate.allowed && analysis.draftReply && sendable) {
+          if (opts.autoReply !== false && fresh && gate.allowed && analysis.draftReply && sendable && await mayAutoReplyNow(id, deps.now ?? new Date())) {
             await autoReply(deps.fd, ticket, analysis, now, { afterHours })
             autoReplied += 1
             if (afterHours && analysis.needsHuman && !handedToPerson) {

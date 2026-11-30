@@ -45,7 +45,7 @@ export function extractOrderNumbers(text: string): string[] {
 
 type KV = { key: string; value: string }
 
-function parseKv(json: string | null): KV[] {
+export function parseOrderAttributes(json: string | null): KV[] {
   if (!json) return []
   try {
     const v = JSON.parse(json)
@@ -66,10 +66,10 @@ function designPayloadTexts(attrs: KV[]): string[] {
 }
 
 export function personalizationOf(l: { customAttributesJson: string | null; customallFieldsJson: string | null; designNote: string | null }): string | null {
-  const attrs = parseKv(l.customAttributesJson)
+  const attrs = parseOrderAttributes(l.customAttributesJson)
   const seen = new Set<string>()
   const parts: string[] = []
-  for (const kv of [...attrs.filter(a => !a.key.startsWith('_')), ...parseKv(l.customallFieldsJson)]) {
+  for (const kv of [...attrs.filter(a => !a.key.startsWith('_')), ...parseOrderAttributes(l.customallFieldsJson)]) {
     const k = kv.key.trim().toLowerCase()
     if (seen.has(k) || kv.value.trim() === '') continue
     seen.add(k)

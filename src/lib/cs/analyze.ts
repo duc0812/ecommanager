@@ -1,3 +1,6 @@
+import { customerReplyTiming } from '@/lib/cs/reply-timing'
+import { overdueCustomer } from '@/lib/cs/overdue'
+import { prepareResendForComplaint } from '@/lib/cs/resend-orders'
 import { createHash } from 'crypto'
 import { prisma } from '@/lib/db'
 import type { CsAnalysis, CsMessage } from '@/generated/prisma/client'
@@ -58,6 +61,7 @@ export async function analyzeTicket(ticketId: string, deps: { llm: Llm; now?: Da
     model: settings.model,
   }), now)
 
+  if (output.draftReply) output.draftReply = customerReplyTiming(output.draftReply)
   const customerCount = ticket.messages.filter(m => m.author === 'CUSTOMER').length
   const replies = ticket.messages.filter(m => (m.author === 'STAFF' || m.author === 'AGENT' || m.author === 'SYSTEM') && !m.private)
   const lastReplyAt = replies.at(-1)?.createdAt ?? null
@@ -87,12 +91,19 @@ export async function analyzeTicket(ticketId: string, deps: { llm: Llm; now?: Da
     textMentionsRefundAddressOrCancel: mentionsRefundAddressOrCancel([ticket.subject, ...customerTexts].join('\n')),
     autoRepliesToday,
     agentRepliesOnTicket,
+    overdue: !!overdueCustomer(ticket.messages, ticket.autoHandledAt, now),
     humanOnly: ticketTags(ticket.fdTags).includes(HUMAN_ONLY_TAG),
     openDirectives: ticket.directives.length,
     hasActiveCaseForCategory: activeCases > 0,
   })
   const needsHuman = output.needsHuman || !gate.allowed || !output.draftReply
 
+  if (!ticket.resolvedInTool && ![4, 5].includes(ticket.fdStatus) && customerCount && order.order && order.candidates.length === 1) {
+    await prepareResendForComplaint(ticketId, order.order.id, output.category, output.tasks)
+  }
+  const hasResend = order.order && output.tasks?.some(t => t.type === 'RESEND')
+    && await prisma.csResendOrder.findUnique({ where: { sourceOrderId: order.order.id }, select: { id: true } })
+  const proposedTasks = hasResend ? output.tasks.filter(t => t.type !== 'RESEND') : output.tasks
   const analysis = await prisma.csAnalysis.create({
     data: {
       ticketId,
@@ -127,6 +138,6 @@ export async function analyzeTicket(ticketId: string, deps: { llm: Llm; now?: Da
     },
   })
   if (output.customAnswers?.length) await applyCustomAnswers(output.customAnswers, now)
-  if (output.tasks?.length) await applyAgentTasks({ id: ticketId, orderNumber: order.order?.shopifyOrderNumber ?? ticket.orderNumber }, output.tasks, now)
+  if (proposedTasks?.length) await applyAgentTasks({ id: ticketId, orderNumber: order.order?.shopifyOrderNumber ?? ticket.orderNumber }, proposedTasks, now)
   return analysis
 }

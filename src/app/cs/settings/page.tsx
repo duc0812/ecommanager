@@ -195,7 +195,7 @@ export default function CsSettingsPage() {
                 <input type="date" value={form.workSaturdayAnchor ?? ''} onChange={e => setForm({ ...form, workSaturdayAnchor: e.target.value || null })} className="mt-xs block rounded-lg border border-outline-variant/40 bg-surface px-md py-xs" />
               </label>
               <div>
-                <p className="text-label-sm text-on-surface-variant">Loại ticket agent được tự trả lời ngoài giờ. Thư đưa lựa chọn cho khách, không ưu tiên hoàn tiền; ticket cần nhân sự làm tiếp sẽ về Pending và báo Telegram để sáng hôm sau xác nhận. Không bao giờ tự gửi khi khách doạ dispute, không tìm thấy đơn, đang có chỉ đạo admin, hoặc đã tự trả lời 2 lần/24h.</p>
+                <p className="text-label-sm text-on-surface-variant">Loại ticket agent được tự trả lời ngoài giờ. Thư đưa lựa chọn cho khách, không ưu tiên hoàn tiền; ticket cần nhân sự làm tiếp sẽ về Pending và báo Telegram để sáng hôm sau xác nhận. Không bao giờ tự gửi khi khách doạ dispute, không tìm thấy đơn, đang có chỉ đạo admin, hoặc đã tự trả lời 2 lần trên ticket. Sau 24 giờ chờ nhân sự phản hồi, bot nhắc nội bộ qua Telegram và dừng tự gửi thư cho lượt chờ đó.</p>
                 <div className="mt-xs grid grid-cols-2 gap-xs">
                   {CS_CATEGORIES.filter(c => c !== 'SPAM').map(c => (
                     <label key={c} className="flex items-center gap-sm text-body-sm"><input type="checkbox" checked={(form.afterHoursCategories ?? []).includes(c)} onChange={() => toggleIn('afterHoursCategories', c)} /> {CATEGORY_LABELS[c]}</label>

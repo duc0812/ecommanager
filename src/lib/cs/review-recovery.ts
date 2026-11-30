@@ -1,3 +1,4 @@
+import { customerReplyTiming } from '@/lib/cs/reply-timing'
 import { prisma } from '@/lib/db'
 import type { CsReview } from '@/generated/prisma/client'
 import type { JmReview, JudgemeClient } from '@/lib/cs/judgeme'
@@ -86,6 +87,7 @@ export async function draftForReview(reviewId: string, deps: { llm: Llm; now?: D
     schema: ReviewDraftSchema,
     schemaName: 'review_draft',
   }), now)
+  output.body = customerReplyTiming(output.body)
   await prisma.csReview.update({ where: { id: reviewId }, data: { caseType: output.caseType, draftSubject: output.subject, draftBody: output.body } })
   return { ...output, blocked: guardDraft(output.body, output.subject) }
 }
@@ -143,7 +145,7 @@ async function park(review: CsReview, orderNumber: string | null, reason: string
 async function send(review: CsReview, emailConfigId: number, fd: ProcessDeps['fd'], now: Date): Promise<void> {
   const email = review.reviewerEmail!
   const sent = await fd.outboundEmail({
-    email, subject: review.draftSubject!, description: toHtml(review.draftBody!), email_config_id: emailConfigId, status: 6, priority: 2,
+    email, subject: review.draftSubject!, description: toHtml(customerReplyTiming(review.draftBody!)), email_config_id: emailConfigId, status: 6, priority: 2,
     tags: [REVIEW_TAG], custom_fields: { cf_order_id: review.orderNumber! },
   })
   await prisma.csReview.update({ where: { id: review.id }, data: { status: 'SENT', fdTicketId: sent.id, sentAt: now } })

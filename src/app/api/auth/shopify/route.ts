@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic'
 
 const SCOPES = [
   'read_analytics',
-  'read_orders',
+  'read_orders', 'write_orders',
   'read_customers',
   'read_customer_payment_methods',
   'read_products', 'write_products',

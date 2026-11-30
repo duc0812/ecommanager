@@ -21,6 +21,7 @@ export type GateInput = {
   humanOnly: boolean
   openDirectives: number
   hasActiveCaseForCategory: boolean
+  overdue?: boolean
   itemWarning?: boolean
 }
 
@@ -33,6 +34,7 @@ export const HUMAN_ONLY_TAG = 'em-human-only'
 function ticketLimits(i: GateInput): string[] {
   const reasons: string[] = []
   if (i.agentRepliesOnTicket >= AGENT_TICKET_CAP) reasons.push('agent already replied twice on this ticket')
+  if (i.overdue) reasons.push('waiting for staff for 24 hours — internal reminder only')
   if (i.humanOnly) reasons.push('customer asked for a person — staff only')
   if (i.itemWarning) reasons.push('an item has a tracking that may not be its parcel — staff check first')
   return reasons

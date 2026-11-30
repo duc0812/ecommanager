@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/db'
-import type { CsReview, CsTask, CsTaskEvent, CsTicket } from '@/generated/prisma/client'
+import type { Prisma, CsReview, CsTask, CsTaskEvent, CsTicket } from '@/generated/prisma/client'
 import { releaseVerifiedDesign } from '@/lib/cs/custom-verify'
 import { OPEN_STATUSES, TASK_DEPTS, TASK_META, TASK_STATUSES, TASK_TYPES, DEPT_LABELS, type TaskDept, type TaskStatus, type TaskType } from '@/lib/cs/task-labels'
 export { DEPT_LABELS, OPEN_STATUSES, STATUS_LABELS, TASK_DEPTS, TASK_META, TASK_STATUSES, TASK_TYPES, type TaskDept, type TaskStatus, type TaskType } from '@/lib/cs/task-labels'
@@ -31,9 +31,9 @@ export async function markRead(ticketId: string, user: Actor, now = new Date()):
   await prisma.csTicket.update({ where: { id: ticketId }, data: { staffReadAt: now, staffReadById: user.id, staffReadByName: user.name } })
 }
 
-export async function openTask(data: { ticketId: string | null; orderNumber: string | null; type: TaskType; detail: string; amount?: number | null; dept?: TaskDept; source: 'AGENT' | 'STAFF'; actor: Actor | null; reviewId?: string | null }, now: Date): Promise<CsTask> {
+export async function openTask(data: { ticketId: string | null; orderNumber: string | null; type: TaskType; detail: string; amount?: number | null; dept?: TaskDept; source: 'AGENT' | 'STAFF'; actor: Actor | null; reviewId?: string | null }, now: Date, db: Pick<Prisma.TransactionClient, 'csTask'> = prisma): Promise<CsTask> {
   const meta = TASK_META[data.type]
-  return prisma.csTask.create({
+  return db.csTask.create({
     data: {
       ticketId: data.ticketId, orderNumber: data.orderNumber, reviewId: data.reviewId ?? null, type: data.type, dept: data.dept ?? meta.dept, priority: meta.priority,
       detail: data.detail, amount: data.amount ?? null, source: data.source, createdById: data.actor?.id ?? null, createdByName: data.actor?.name ?? null,

@@ -1,3 +1,5 @@
+import { customerReplyTiming } from '@/lib/cs/reply-timing'
+import { resendForOrder } from '@/lib/cs/resend-orders'
 import { prisma } from '@/lib/db'
 import type { CsAnalysis, CsCase, CsDirective, CsMessage, CsReplyReview, CsTask, CsTicket } from '@/generated/prisma/client'
 import { buildOrderContext, type OrderContext } from '@/lib/cs/order-context'
@@ -97,6 +99,7 @@ export type TicketDetail = {
   cases: Pick<CsCase, 'id' | 'title'>[]
   reviews: CsReplyReview[]
   directives: CsDirective[]
+  resend: Awaited<ReturnType<typeof resendForOrder>>
   tasks: CsTask[]
   needsRead: boolean
 }
@@ -109,6 +112,7 @@ export async function ticketDetail(id: string): Promise<TicketDetail | null> {
   if (!ticket) return null
   const { messages, analyses, ...rest } = ticket
   const analysis = analyses[0] ?? null
+  if (analysis?.draftReply) analysis.draftReply = customerReplyTiming(analysis.draftReply)
   const order = await buildOrderContext({
     subject: ticket.subject,
     texts: messages.filter(m => m.author === 'CUSTOMER').map(m => m.bodyText),
@@ -122,5 +126,6 @@ export async function ticketDetail(id: string): Promise<TicketDetail | null> {
   const directives = await prisma.csDirective.findMany({ where: { ticketId: id }, orderBy: { createdAt: 'desc' } })
   const shaped: DetailMessage[] = messages.map(m => { const { main, quoted } = splitQuoted(displayText(m.bodyHtml, m.bodyText)); return { ...m, displayText: main, quoted } })
   const tasks = await ticketTasks(id)
-  return { ticket: rest as CsTicket, messages: shaped, analysis, order, cases, reviews, directives, tasks, needsRead: needsRead(rest as CsTicket) }
+  const resend = order.order && order.candidates.length === 1 ? await resendForOrder(order.order.id) : null
+  return { resend, ticket: rest as CsTicket, messages: shaped, analysis, order, cases, reviews, directives, tasks, needsRead: needsRead(rest as CsTicket) }
 }
