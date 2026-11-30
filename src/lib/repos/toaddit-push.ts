@@ -269,7 +269,7 @@ export async function cancelToadditPush(orderId: string) {
 }
 // ROS re-points an item's links only before production: 14 Need processing, 18 Awaiting review.
 const EDITABLE_REMOTE = [14, 18]
-export type ToadditFileChange = { refId: string; shopifyLineId: string; index: number; itemId: string; productCode: string; size: string; before: FileLinks; after: FileLinks }
+export type ToadditFileChange = { refId: string; shopifyLineId: string; index: number; itemId: string; sku: string; productCode: string; size: string; quantity: number; before: FileLinks; after: FileLinks }
 export async function planToadditFileUpdate(orderId: string) {
   const supplier = await findToadditSupplier()
   const push = supplier ? await latestPush(orderId, supplier.id, ['SENDING', 'CREATED']) : null
@@ -315,7 +315,7 @@ export async function planToadditFileUpdate(orderId: string) {
     const itemId = slot >= 0 ? String(remoteItems[slot]?.id ?? '') : ''
     if (!/^[1-9]\d{0,39}$/.test(itemId)) lineErrors.push(`${refId}: ROS không trả ID dòng hàng — chưa sửa được`)
     if (lineErrors.length) { blockers.push(...lineErrors); continue }
-    changes.push({ refId, shopifyLineId, index, itemId, productCode: item.productCode, size: item.size, before, after })
+    changes.push({ refId, shopifyLineId, index, itemId, sku: item.sku, productCode: item.productCode, size: item.size, quantity: Number(item.quantity), before, after })
   }
   const changeHash = hashPayload(JSON.stringify({ pushId: push.id, remoteId: remote.id, changes }))
   return { push, account, snapshot, remote, changes, skipped, blockers, changeHash, remoteStatus: toadditStatus(remote) }
@@ -331,7 +331,7 @@ export async function updateToadditFiles(orderId: string, input: { changeHash: s
   if (input.changeHash !== plan.changeHash) throw new PushError('File hoặc đơn ROS đã đổi — mở lại bản xem trước cập nhật', 409, 'PAYLOAD_CHANGED')
   const { push, account, snapshot, remote, changes } = plan
   try {
-    await updateToadditOrderItems(account, remote.id, changes.map(c => ({ itemId: c.itemId, ...c.after })))
+    await updateToadditOrderItems(account, remote.id, changes.map(c => ({ itemId: c.itemId, sku: c.sku, productCode: c.productCode, size: c.size, quantity: c.quantity, ...c.after })))
   } catch (e: any) {
     const unknown = !(e instanceof ToadditError) || e.unknownOutcome
     await prisma.supplierOrderPush.update({ where: { id: push.id }, data: { error: `Sửa file ROS ${unknown ? 'chưa rõ kết quả' : 'bị từ chối'}: ${e.message}${unknown ? ' — kiểm tra file trên ROS rồi bấm cập nhật lại' : ''}` } })

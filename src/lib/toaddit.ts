@@ -117,10 +117,11 @@ export async function cancelToadditOrder(account: ToadditAccount, id: string): P
   const reply = await callToaddit(account, '/order/cancel', { id: Number.isSafeInteger(numericId) ? numericId : id }, true)
   if (toadditId(reply.data) !== id) throw new ToadditError('Toaddit ROS chưa xác nhận đúng ID huỷ — giữ trạng thái đã gửi', 409, null, true)
 }
-export type ToadditItemUpdate = { itemId: string; designLink: string; urlMockup: string }
+export type ToadditItemUpdate = { itemId: string; sku: string; productCode: string; size: string; quantity: number; designLink: string; urlMockup: string }
 export async function updateToadditOrderItems(account: ToadditAccount, orderId: string, items: ToadditItemUpdate[]): Promise<void> {
   const num = (v: string) => Number.isSafeInteger(Number(v)) ? Number(v) : v
-  const body = { id: num(orderId), itemList: items.map(i => ({ id: num(i.itemId), designLink: i.designLink, urlMockup: i.urlMockup })) }
+  // ROS answers "System error" when sku/productCode/size/quantity are left out (seen 11/30/2026), although its doc marks them optional.
+  const body = { id: num(orderId), itemList: items.map(i => ({ id: num(i.itemId), sku: i.sku, productCode: i.productCode, size: i.size, quantity: i.quantity, designLink: i.designLink, urlMockup: i.urlMockup })) }
   let reply
   try { reply = await callToaddit(account, '/order/updateOrderItem', body, true) }
   // A business-code reply is a definite refusal; re-pointing links is idempotent, so only transport failures stay unclear.

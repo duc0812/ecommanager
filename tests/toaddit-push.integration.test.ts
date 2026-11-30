@@ -88,6 +88,8 @@ beforeEach(async () => {
       if (updateMode === 'timeout') throw new Error('lost response')
       if (updateMode === 'refused') return { status: 200, text: JSON.stringify({ code: 1003000, success: 0, message: 'Order in production' }) }
       expect(typeof body.id).toBe('number')
+      // Live ROS 11/30/2026: an item without sku/productCode/size/quantity is refused as "System error", despite the doc marking them optional.
+      if (body.itemList.some((i: any) => !i.sku || !i.productCode || !i.size || typeof i.quantity !== 'number')) return { status: 200, text: JSON.stringify({ code: 500, success: 0, message: 'System error' }) }
       return response(body.id)
     }
     throw new Error(`Unexpected ROS path: ${path}`)
@@ -331,7 +333,8 @@ describe('Toaddit ROS API integration', () => {
     const result = await updateToadditFiles(id, { changeHash: plan.changeHash, userId: null })
     expect(result.updated).toEqual([change.refId])
     const update = calls.find(c => c.path === '/api/v1/order/updateOrderItem')!
-    expect(update.body).toEqual({ id: 601, itemList: [{ id: 100, designLink: change.after.designLink, urlMockup: change.after.urlMockup }] })
+    const held = remote.find(o => o.id === '601').itemList[0]
+    expect(update.body).toEqual({ id: 601, itemList: [{ id: 100, sku: held.sku, productCode: held.productCode, size: held.size, quantity: held.quantity, designLink: change.after.designLink, urlMockup: change.after.urlMockup }] })
     const snapshot = JSON.parse((await pushRow(id)).requestJson)
     expect(snapshot.request.items[0].designLink).toBe(change.after.designLink)
     expect(snapshot.fileUpdates).toHaveLength(1)
