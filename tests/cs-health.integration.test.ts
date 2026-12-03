@@ -59,3 +59,18 @@ it('never throws when Telegram fails', async () => {
   for (let i = 0; i < 5; i++) await run('down')
   await expect(alertOnFailures(vi.fn().mockRejectedValue(new Error('net')), '')).resolves.toBeUndefined()
 })
+
+it('hitting the Freshdesk request budget is waiting, not failing: it neither counts nor ends a streak', async () => {
+  const notify = ok()
+  for (let i = 0; i < 8; i++) { await run('Freshdesk request budget (25) exhausted for this cycle | custom verify: Freshdesk request budget (25) exhausted for this cycle'); await alertOnFailures(notify, '') }
+  expect(notify).not.toHaveBeenCalled()
+  for (let i = 0; i < 4; i++) { await run('down'); await alertOnFailures(notify, '') }
+  await run('Freshdesk request budget (25) exhausted for this cycle')
+  await alertOnFailures(notify, '')
+  expect(notify).not.toHaveBeenCalled()
+  await run('down')
+  await alertOnFailures(notify, '')
+  await run('Freshdesk request budget (25) exhausted for this cycle')
+  await alertOnFailures(notify, '')
+  expect(notify).toHaveBeenCalledTimes(1)
+})
