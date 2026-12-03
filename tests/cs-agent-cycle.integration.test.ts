@@ -193,6 +193,35 @@ describe('runAgentCycle', () => {
     expect(night.fd.calls.filter(c => c.kind === 'reply').map(r => r.id)).toEqual([119])
   })
 
+  it('after hours: finds a waiting ticket beyond full pages of answered or already checked tickets', async () => {
+    const day = { ...deps(), now: new Date('2026-10-23T03:00:00Z') }
+    await runAgentCycle({ ...day, notifier: collector().notifier })
+    const analysis = await prisma.csAnalysis.findFirstOrThrow({ where: { ticket: { fdTicketId: 119 } } })
+    const { id: _id, ticketId: _ticketId, ...saved } = analysis
+    const old = new Date('2026-10-01T00:00:00Z')
+    for (let start = 0; start < 1200; start += 100) {
+      await prisma.csTicket.createMany({ data: Array.from({ length: 100 }, (_, offset) => ({
+        id: `night-backlog-${start + offset}`, fdTicketId: 100_000 + start + offset,
+        subject: 'Previously handled', fdStatus: 2, fdPriority: 1,
+        fdCreatedAt: old, fdUpdatedAt: old, lastCustomerAt: old,
+        lastAnalysisAt: day.now, lastNoteHash: 'already-written',
+        lastReplyAt: start + offset < 210 ? null : day.now,
+      })) })
+    }
+    for (let start = 0; start < 210; start += 70) {
+      await prisma.csAnalysis.createMany({ data: Array.from({ length: 70 }, (_, offset) => ({
+        ...saved, ticketId: `night-backlog-${start + offset}`, gateJson: '{"mode":"AFTER_HOURS"}',
+      })) })
+    }
+    await saveCsSettings({ afterHoursAutoReply: true, afterHoursCategories: ['ADDRESS_CHANGE'] })
+    const night = { ...deps(), now: new Date('2026-10-23T15:00:00Z') }
+    const run = await runAgentCycle({ ...night, notifier: collector().notifier })
+    expect(run.error).toBeNull()
+    expect(night.llm.calls).toBe(3)
+    expect(night.fd.calls.filter(c => c.kind === 'reply').map(r => r.id)).toEqual([119])
+    expect(night.fd.calls.some(c => c.id >= 100_000)).toBe(false)
+  })
+
   it('during business hours the after-hours switch changes nothing', async () => {
     await saveCsSettings({ afterHoursAutoReply: true, afterHoursCategories: ['ADDRESS_CHANGE', 'ORDER_STATUS'] })
     const d = { ...deps(), now: new Date('2026-10-23T03:00:00Z') }
@@ -264,6 +293,31 @@ describe('runAgentCycle', () => {
     await runAgentCycle({ ...d, llm: null, notifier: collector().notifier })
     const run = await runAgentCycle({ ...d, notifier: collector().notifier })
     expect(run.analysed).toBe(3)
+  })
+
+  it('selects retry tickets without exceeding SQLite parameters when the open inbox is large', async () => {
+    const d = deps()
+    const now = d.now
+    for (let start = 0; start < 1200; start += 100) {
+      await prisma.csTicket.createMany({ data: Array.from({ length: 100 }, (_, offset) => ({
+        id: `large-inbox-${start + offset}`, fdTicketId: 100_000 + start + offset,
+        subject: 'Waiting for analysis', fdStatus: 2, fdPriority: 1,
+        fdCreatedAt: now, fdUpdatedAt: now, lastCustomerAt: new Date(now.getTime() - (1200 - start - offset) * 1000),
+      })) })
+    }
+    await prisma.csTicket.createMany({ data: [
+      { id: 'large-inbox-closed', fdTicketId: 200_000, fdStatus: 5, resolvedInTool: false },
+      { id: 'large-inbox-resolved', fdTicketId: 200_001, fdStatus: 4, resolvedInTool: false },
+      { id: 'large-inbox-done', fdTicketId: 200_002, fdStatus: 2, resolvedInTool: true },
+    ].map(t => ({ ...t, subject: 'Already done', fdPriority: 1, fdCreatedAt: now, fdUpdatedAt: now, lastCustomerAt: new Date('2026-10-01') })) })
+    const run = await runAgentCycle({ ...d, notifier: collector().notifier })
+    expect(run.error).toBeNull()
+    expect(run.ticketsSeen).toBe(3)
+    expect(run.analysed).toBe(13)
+    expect(d.llm.calls).toBe(13)
+    const retried = await prisma.csAnalysis.findMany({ where: { ticket: { fdTicketId: { gte: 100_000 } } }, select: { ticketId: true } })
+    expect(retried.map(a => a.ticketId).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `large-inbox-${i}`))
+    expect(d.fd.calls.some(c => c.kind === 'reply')).toBe(false)
   })
 
   it('pushes cf_order_id only for a matched order', async () => {

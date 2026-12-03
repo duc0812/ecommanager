@@ -25,6 +25,8 @@ const RETRY_PER_CYCLE = 10
 const INVESTIGATIONS_PER_CYCLE = 5
 const REVIEWS_PER_CYCLE = 5
 const WAITING_PER_CYCLE = 10
+const TARGET_PAGE_SIZE = 200
+const OPEN_TICKETS = { fdStatus: { notIn: [4, 5] }, resolvedInTool: false }
 
 export async function defaultDeps(): Promise<CycleDeps | null> {
   const [settings, secrets] = await Promise.all([getCsSettings(), getCsSecrets()])
@@ -37,18 +39,32 @@ export async function defaultDeps(): Promise<CycleDeps | null> {
   }
 }
 
-async function waitingForAfterHours(open: string[], exclude: string[], take: number): Promise<string[]> {
-  const rows = await prisma.csTicket.findMany({
-    where: { id: { in: open, notIn: exclude }, lastCustomerAt: { not: null }, lastAnalysisAt: { not: null } },
-    select: { id: true, lastCustomerAt: true, lastReplyAt: true, analyses: { orderBy: { runAt: 'desc' }, take: 1, select: { gateJson: true } } },
-    orderBy: { lastCustomerAt: 'asc' },
-  })
+// Keep both relation loads and exclusions below SQLite's parameter limit, even
+// when the inbox or the set of tickets changed by sync grows beyond one page.
+async function takeTargets<T extends { id: string }>(page: (cursor?: string) => Promise<T[]>, exclude: Set<string>, take: number, accept: (row: T) => boolean = () => true): Promise<string[]> {
+  const ids: string[] = []
+  let cursor: string | undefined
+  while (ids.length < take) {
+    const rows = await page(cursor)
+    for (const row of rows) {
+      if (!exclude.has(row.id) && accept(row)) ids.push(row.id)
+      if (ids.length === take) return ids
+    }
+    if (rows.length < TARGET_PAGE_SIZE) break
+    cursor = rows[rows.length - 1].id
+  }
+  return ids
+}
+
+async function waitingForAfterHours(exclude: Set<string>, take: number): Promise<string[]> {
   const modeOf = (gateJson?: string) => { try { return JSON.parse(gateJson || '{}').mode } catch { return undefined } }
-  return rows
-    .filter(r => !r.lastReplyAt || r.lastReplyAt.getTime() < r.lastCustomerAt!.getTime())
-    .filter(r => modeOf(r.analyses[0]?.gateJson) !== 'AFTER_HOURS')
-    .slice(0, take)
-    .map(r => r.id)
+  return takeTargets(cursor => prisma.csTicket.findMany({
+    where: { ...OPEN_TICKETS, lastCustomerAt: { not: null }, lastAnalysisAt: { not: null } },
+    select: { id: true, lastCustomerAt: true, lastReplyAt: true, analyses: { orderBy: { runAt: 'desc' }, take: 1, select: { gateJson: true } } },
+    orderBy: [{ lastCustomerAt: 'asc' }, { id: 'asc' }],
+    take: TARGET_PAGE_SIZE,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+  }), exclude, take, r => (!r.lastReplyAt || r.lastReplyAt.getTime() < r.lastCustomerAt!.getTime()) && modeOf(r.analyses[0]?.gateJson) !== 'AFTER_HOURS')
 }
 
 export async function runAgentCycle(deps: CycleDeps, opts: { ticketIds?: string[]; force?: boolean; autoReply?: boolean } = {}): Promise<CsAgentRun> {
@@ -74,15 +90,24 @@ export async function runAgentCycle(deps: CycleDeps, opts: { ticketIds?: string[
       catch (err: any) { errors.push(err.message) }
     }
     if (sync.partial) partialNote = 'còn ticket chưa lấy hết, lượt sau tiếp tục'
-    const open = (await prisma.csTicket.findMany({ where: { fdStatus: { notIn: [4, 5] }, resolvedInTool: false }, select: { id: true } })).map(t => t.id)
+    const open = (await prisma.csTicket.findMany({ where: OPEN_TICKETS, select: { id: true } })).map(t => t.id)
     let targets: string[]
     if (opts.ticketIds) targets = opts.ticketIds
     else if (opts.force) targets = open
     else {
-      const changed = sync.changed.filter(id => open.includes(id))
-      const pendingWriteBack = (await prisma.csTicket.findMany({ where: { id: { in: open, notIn: changed }, lastAnalysisAt: { not: null }, lastNoteHash: null }, orderBy: { lastAnalysisAt: 'asc' }, take: RETRY_PER_CYCLE, select: { id: true } })).map(t => t.id)
-      const retry = (await prisma.csTicket.findMany({ where: { id: { in: open, notIn: [...changed, ...pendingWriteBack] }, lastAnalysisAt: null }, orderBy: { lastCustomerAt: 'asc' }, take: RETRY_PER_CYCLE, select: { id: true } })).map(t => t.id)
-      const waiting = mode === 'AFTER_HOURS' ? await waitingForAfterHours(open, [...changed, ...pendingWriteBack, ...retry], WAITING_PER_CYCLE) : []
+      const openIds = new Set(open)
+      const changed = sync.changed.filter(id => openIds.has(id))
+      const pendingWriteBack = await takeTargets(cursor => prisma.csTicket.findMany({
+        where: { ...OPEN_TICKETS, lastAnalysisAt: { not: null }, lastNoteHash: null },
+        orderBy: [{ lastAnalysisAt: 'asc' }, { id: 'asc' }], select: { id: true }, take: TARGET_PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      }), new Set(changed), RETRY_PER_CYCLE)
+      const retry = await takeTargets(cursor => prisma.csTicket.findMany({
+        where: { ...OPEN_TICKETS, lastAnalysisAt: null },
+        orderBy: [{ lastCustomerAt: 'asc' }, { id: 'asc' }], select: { id: true }, take: TARGET_PAGE_SIZE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      }), new Set([...changed, ...pendingWriteBack]), RETRY_PER_CYCLE)
+      const waiting = mode === 'AFTER_HOURS' ? await waitingForAfterHours(new Set([...changed, ...pendingWriteBack, ...retry]), WAITING_PER_CYCLE) : []
       targets = [...changed, ...pendingWriteBack, ...retry, ...waiting]
     }
 

@@ -76,6 +76,39 @@ it('groups a backlog in one Telegram notice and records every ticket separately'
   } finally { await prisma.csTicket.delete({ where: { id: second.id } }) }
 })
 
+it('names the order, customer, subject, category, waiting time and summary of each overdue ticket, escaped', async () => {
+  await prisma.csTicket.update({ where: { id }, data: { subject: 'Broken <mug> & lid', orderNumber: '#LIT9088', requesterName: 'Sam Lee', urgency: 'HIGH' } })
+  await prisma.csAnalysis.create({ data: { ticketId: id, model: 'm', inputHash: 'h', outputJson: '{}', category: 'DAMAGED_OR_DEFECTIVE', urgency: 'HIGH', sentiment: 'NEGATIVE', summary: 'Khách báo cốc vỡ.', proposal: 'p', needsHuman: true, citedCaseIds: '[]', gateJson: '{}' } })
+  const notify = vi.fn().mockResolvedValue({ ok: true })
+  await remindOverdue(notify, 'https://example.test', later(50))
+  const text = notify.mock.calls[0][0]
+  for (const part of ['#80211', '#LIT9088', 'Sam Lee', 'Broken &lt;mug&gt; &amp; lid', 'Khách báo cốc vỡ.', 'Chờ 2 ngày 2 giờ', 'https://example.test/cs/' + id]) expect(text).toContain(part)
+  expect(text).not.toContain('<mug>')
+})
+
+it('shows the customer message when a ticket has no analysis yet', async () => {
+  await prisma.csMessage.updateMany({ where: { ticketId: id }, data: { bodyText: 'My mug   arrived broken' } })
+  await prisma.csTicket.update({ where: { id }, data: { category: null } })
+  const notify = vi.fn().mockResolvedValue({ ok: true })
+  await remindOverdue(notify, '', later(25))
+  expect(notify.mock.calls[0][0]).toContain('My mug arrived broken')
+  expect(notify.mock.calls[0][0]).toContain('chưa phân tích')
+})
+
+it('keeps each overdue notice under the Telegram length limit', async () => {
+  const long = 'x'.repeat(5000)
+  const ids = Array.from({ length: 25 }, (_, i) => `overdue-long-${i}`)
+  for (let i = 0; i < ids.length; i++) await prisma.csTicket.create({ data: { id: ids[i], fdTicketId: 90000 + i, subject: long, requesterName: long, fdStatus: 2, fdPriority: 1, fdCreatedAt: start, fdUpdatedAt: start, lastCustomerAt: start, messages: { create: { author: 'CUSTOMER', createdAt: start, bodyText: '&'.repeat(3000) } } } })
+  try {
+    const notify = vi.fn().mockResolvedValue({ ok: true })
+    await remindOverdue(notify, 'https://example.test', later(25))
+    const texts = notify.mock.calls.map(c => c[0] as string)
+    expect(texts.length).toBeGreaterThan(1)
+    for (const t of texts) expect(t.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').length).toBeLessThanOrEqual(4096)
+    expect(texts.join(' ').match(/#900[0-9]{2}/g)).toHaveLength(25)
+  } finally { await prisma.csTicket.deleteMany({ where: { id: { in: ids } } }) }
+})
+
 it('retries a failed Telegram delivery and skips resolved tickets', async () => {
   const notify = vi.fn().mockResolvedValueOnce({ skipped: true }).mockResolvedValue({ ok: true })
   await expect(remindOverdue(notify, '', later(25))).rejects.toThrow('Telegram')

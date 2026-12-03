@@ -2,6 +2,7 @@ import cron from 'node-cron'
 import { initOnce, runExclusive } from '@/lib/job-lock'
 import { defaultDeps, runAgentCycle } from '@/lib/cs/agent'
 import { dailyDigest } from '@/lib/cs/actions'
+import { alertOnFailures } from '@/lib/cs/health'
 import { getCsSettings } from '@/lib/cs/settings'
 import { generateReport } from '@/lib/cs/report'
 import { weekBounds } from '@/lib/cs/performance'
@@ -19,6 +20,7 @@ export async function runScheduledCycle() {
   const deps = await defaultDeps()
   if (!deps) { console.log('[cs] no Freshdesk key; skipping'); return }
   const run = await runAgentCycle(deps)
+  await alertOnFailures(deps.notifier, deps.appUrl)
   if (run.error) console.warn(`[cs] cycle finished with errors: ${run.error}`)
   else if (run.analysed || run.autoReplied) console.log(`[cs] seen ${run.ticketsSeen}, analysed ${run.analysed}, auto-replied ${run.autoReplied}, fd requests ${run.fdRequests}`)
 }

@@ -1,9 +1,13 @@
 import type { Prisma } from '@/generated/prisma/client'
 import { prisma } from '@/lib/db'
-import type { Notifier } from '@/lib/cs/actions'
+import { esc, type Notifier } from '@/lib/cs/actions'
+import { CATEGORY_LABELS } from '@/lib/cs/labels'
+import type { CsCategory } from '@/lib/cs/triage'
 
 const DAY = 24 * 3600_000
 const LEASE = 5 * 60_000
+const BATCH = 10
+const crop = (s: string, max: number) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t }
 const messageFields = { id: true, author: true, private: true, createdAt: true } as const
 type Message = { id: string; author: string; private: boolean; createdAt: Date }
 
@@ -31,21 +35,53 @@ export async function mayAutoReplyNow(id: string, now: Date): Promise<boolean> {
   return !!t && !!t.lastCustomerAt && (!t.lastReplyAt || t.lastReplyAt < t.lastCustomerAt) && !overdueCustomer(t.messages, handledThrough(t), now)
 }
 
+function waitedVi(since: Date, now: Date): string {
+  const hours = Math.floor((now.getTime() - since.getTime()) / 3600_000)
+  const days = Math.floor(hours / 24)
+  return days ? `${days} ngày${hours % 24 ? ` ${hours % 24} giờ` : ''}` : `${hours} giờ`
+}
+
+async function overdueEntries(batch: { id: string; waitingAt: Date }[], appUrl: string, now: Date): Promise<string[]> {
+  const rows = await prisma.csTicket.findMany({
+    where: { id: { in: batch.map(t => t.id) } },
+    select: {
+      id: true, fdTicketId: true, subject: true, orderNumber: true, requesterName: true, requesterEmail: true, category: true, urgency: true, lastCustomerAt: true,
+      analyses: { orderBy: { runAt: 'desc' }, take: 1, select: { summary: true, runAt: true } },
+      messages: { where: { private: false, author: 'CUSTOMER' }, orderBy: { createdAt: 'desc' }, take: 1, select: { bodyText: true } },
+    },
+  })
+  const byId = new Map(rows.map(r => [r.id, r]))
+  return batch.flatMap(b => {
+    const t = byId.get(b.id)
+    if (!t) return []
+    const analysis = t.analyses[0]
+    const current = analysis && (!t.lastCustomerAt || analysis.runAt >= t.lastCustomerAt)
+    const badge = t.urgency === 'URGENT' ? '🔴' : t.urgency === 'HIGH' ? '🟠' : '⚪'
+    const category = t.category ? CATEGORY_LABELS[t.category as CsCategory] ?? t.category : 'chưa phân tích'
+    const customer = t.requesterName || t.requesterEmail
+    const id = appUrl ? `<a href="${appUrl.replace(/\/$/, '')}/cs/${t.id}">#${t.fdTicketId}</a>` : `#${t.fdTicketId}`
+    const detail = current ? analysis.summary : t.messages[0]?.bodyText ?? ''
+    return [[
+      `${badge} ${id}${t.orderNumber ? ` · <b>${esc(t.orderNumber)}</b>` : ''} · ${esc(category)} · Chờ ${waitedVi(b.waitingAt, now)}`,
+      [customer && esc(crop(customer, 40)), esc(crop(t.subject, 70))].filter(Boolean).join(' — '),
+      detail && `${current ? '' : 'Khách viết: '}${esc(crop(detail, 200))}`,
+    ].filter(Boolean).join('\n')]
+  })
+}
+
 export async function remindOverdue(notifier: Notifier, appUrl: string, now: Date): Promise<void> {
   const open = { fdStatus: { notIn: [4, 5] }, resolvedInTool: false }
   const tickets = await prisma.csTicket.findMany({
     where: { ...open, OR: [{ category: null }, { category: { not: 'SPAM' } }], messages: { some: { author: 'CUSTOMER', private: false, createdAt: { lte: new Date(now.getTime() - DAY) } } } },
     select: { ...overdueSelect, overdueNotifiedFor: true }, orderBy: { lastCustomerAt: 'desc' },
   })
-  const batch: { id: string; fdTicketId: number; waitingId: string }[] = []
+  const batch: { id: string; waitingId: string; waitingAt: Date }[] = []
   let sent = 0
   async function sendBatch() {
     const ids = batch.map(t => t.id)
-    const entries = batch.map(t => appUrl
-      ? `<a href="${appUrl.replace(/\/$/, '')}/cs/${t.id}">#${t.fdTicketId}</a>`
-      : `#${t.fdTicketId}`)
     try {
-      const result = await notifier(`⏰ ${batch.length} ticket đã chờ nhân sự trả lời ít nhất 24 giờ.\n${entries.join(' · ')}`)
+      const entries = await overdueEntries(batch, appUrl, now)
+      const result = await notifier(`⏰ <b>${batch.length} ticket đã chờ nhân sự trả lời ít nhất 24 giờ</b>\n\n${entries.join('\n\n')}`)
       if (result && typeof result === 'object' && (('skipped' in result && result.skipped) || ('error' in result && result.error))) throw new Error('Telegram')
       await prisma.$transaction(batch.map(t => prisma.csTicket.updateMany({
         where: { id: t.id, overdueClaimedAt: now }, data: { overdueNotifiedFor: t.waitingId, overdueClaimedAt: null },
@@ -65,8 +101,8 @@ export async function remindOverdue(notifier: Notifier, appUrl: string, now: Dat
       data: { overdueClaimedAt: now },
     })
     if (!claim.count) continue
-    batch.push({ id: t.id, fdTicketId: t.fdTicketId, waitingId: waiting.id })
-    if (batch.length === 20) await sendBatch()
+    batch.push({ id: t.id, waitingId: waiting.id, waitingAt: waiting.createdAt })
+    if (batch.length === BATCH) await sendBatch()
     if (sent === 5) break
   }
   if (batch.length) await sendBatch()

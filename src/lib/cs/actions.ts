@@ -22,7 +22,7 @@ export function replySource(body: string, draft: string | null): 'OWN' | 'DRAFT_
   return sent === squash(draft) || sent === squash(formatAgentReply(draft)) ? 'DRAFT_UNCHANGED' : 'DRAFT_EDITED'
 }
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const ticketUrl = (appUrl: string, ticket: Pick<CsTicket, 'id'>) => `${appUrl.replace(/\/$/, '')}/cs/${ticket.id}`
 
 export function analysisHash(a: Pick<CsAnalysis, 'inputHash' | 'urgency' | 'category'>, orderNumber: string | null = null): string {
