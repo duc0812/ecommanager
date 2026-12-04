@@ -53,6 +53,8 @@ beforeEach(async () => {
   await prisma.order.deleteMany({ where: { projectId: PROJECT } })
 })
 afterAll(async () => {
+  // Its open tickets (lastCustomerAt 11/08) would read as 24h overdue to a later suite's remindOverdue.
+  await prisma.csTicket.deleteMany({})
   await prisma.csTask.deleteMany({})
   await prisma.order.deleteMany({ where: { projectId: PROJECT } })
 })
