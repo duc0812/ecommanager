@@ -17,6 +17,8 @@ export default defineConfig({
     fileParallelism: false,
     env: { DATABASE_URL: testDatabaseUrl },
     globalSetup: ['./tests/global-setup.ts'],
+    // A finished libsql transaction's connection is closed instead of left to the GC, whose finalizer can crash the worker.
+    setupFiles: ['./tests/setup/libsql-transaction-close.ts'],
   },
   resolve: {
     alias: {
