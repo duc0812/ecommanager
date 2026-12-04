@@ -7,7 +7,8 @@ import { dropSessionUser, superRequest } from './helpers/session'
 
 const P = 'dtr'
 const SUP = `${P}-sup`
-const SHOP = `${P}.myshopify.com`
+// Not `${P}.myshopify.com`: design-tasks-routes upserts dtr.myshopify.com and never deletes it, so a create here would collide after it.
+const SHOP = `${P}-restore.myshopify.com`
 let seq = 0
 const T0 = Date.UTC(2026, 9, 25, 20, 0, 0)
 const at = (min: number) => new Date(T0 + min * 60_000)
