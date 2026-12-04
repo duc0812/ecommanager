@@ -19,7 +19,7 @@ if (reopenAt >= 0 && (!reopenArg || reopenArg.startsWith('--'))) {
   console.error('--reopen cần danh sách mã đơn, vd --reopen LIT4628,LIT4528')
   process.exit(2)
 }
-const fileArg = argv.find((a, i) => !a.startsWith('--') && i !== reopenAt + 1)
+const fileArg = argv.find((a, i) => !a.startsWith('--') && (reopenAt < 0 || i !== reopenAt + 1))
 const url = fileArg
   ? (fileArg.startsWith('file:') || fileArg.startsWith('libsql:') ? fileArg : `file:${path.resolve(process.cwd(), fileArg)}`)
   : process.env.DATABASE_URL?.trim() || `file:${path.resolve(process.cwd(), 'dev.db')}`
