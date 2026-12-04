@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DAY_SEPARATOR_COLOR, buildRow, collectKeys, columnLetter, enabledChannelFor, hasLine, lastDataRow, mapColumns, parseSheetChannels, planRows, rowKeys, sameRow, sheetDate, sizeLabel, tabNameFor, type SheetChannel } from '@/lib/sheet-channel'
+import { DAY_SEPARATOR_COLOR, buildRow, collectKeys, columnLetter, enabledChannelFor, hasLine, keyHeaders, lastDataRow, mapColumns, parseSheetChannels, planRows, rowKeys, sameRow, sheetDate, sizeLabel, tabNameFor, type SheetChannel } from '@/lib/sheet-channel'
 
 describe('sheet dates', () => {
   it('uses the Vietnam day and no leading zero', () => {
@@ -159,5 +159,16 @@ describe('where a send goes', () => {
     expect(lastDataRow(rows, 4)).toBe(2)
     expect(lastDataRow(rows)).toBe(4)
     expect(lastDataRow([['h'], ['x']], 4)).toBe(0)
+  })
+})
+
+describe('the columns that hold the keys', () => {
+  it('reads the line key under the header the channel writes it to', () => {
+    expect(keyHeaders({ columns: [{ header: 'Date', source: 'order.sentDate' }, { header: 'OrderNo', source: 'line.lineRef' }] })).toEqual({ number: 'OrderNo', vendor: 'Order Vendor' })
+    expect(keyHeaders({ columns: [{ header: 'Order Number', source: 'line.lineRef' }, { header: 'Order Vendor ', source: 'order.orderCode' }] })).toEqual({ number: 'Order Number', vendor: 'Order Vendor' })
+  })
+
+  it('falls back to Order Number when the key column is placed by position', () => {
+    expect(keyHeaders({ columns: [{ position: 'B', source: 'line.lineRef' }] })).toEqual({ number: 'Order Number', vendor: 'Order Vendor' })
   })
 })

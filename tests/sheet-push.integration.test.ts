@@ -711,6 +711,65 @@ describe('Gỗ 3D approved artwork', () => {
   })
 })
 
+describe('NAZA: one ORDER tab, key column OrderNo, a TOTAL row after each batch', () => {
+  const naza = JSON.parse(fs.readFileSync('scripts/data/sheet-channel-naza.json', 'utf8'))
+  const NAZA_HEADERS = ['Date', 'OrderNo', 'Carrier', 'Order Status', 'Tracking ', 'Customer Name', 'Country', 'Province', 'City', 'Address', 'Phone number', 'Email', 'ZIP',
+    'TaxNumber', 'TotalAmount', 'Currency', 'Variants', 'Product Name', 'NOTE', 'Quantity', 'Weight ( gram )', 'Image', 'ProductLink', 'SKU', 'ảnh mockup', 'Design']
+  const cell = (row: (string | number | null)[], header: string) => row[NAZA_HEADERS.indexOf(header)]
+  const totalRow = () => NAZA_HEADERS.map(h => (h === 'TaxNumber' ? 'TOTAL' : h === 'TotalAmount' ? '97,88' : ''))
+
+  beforeEach(async () => {
+    await prisma.supplier.update({ where: { id: SUP }, data: { code: 'n' } })
+    await setChannel({ ...naza, enabled: true, spreadsheetId: SHEET })
+    tabs = { ORDER: [NAZA_HEADERS, ['28/11/2026', '#SH9999', 'USPS', 'Shipped', '9214490424560103364755', 'Old Customer'], totalRow()] }
+    gridRows = { ORDER: 200 }
+  })
+
+  afterEach(async () => {
+    await prisma.supplier.update({ where: { id: SUP }, data: { code: 'jm_sheet' } })
+  })
+
+  it('writes below the TOTAL row, fills its own columns and leaves what NAZA fills alone', async () => {
+    const o = await makeOrder()
+    const r = await push([o.id])
+    expect(r.tabName).toBe('ORDER')
+    expect(r.results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN', message: 'Hàng 4' })])
+    const row = writes[0].rows[0]
+    expect(cell(row, 'Date')).toBe('4/11/2026')
+    expect(cell(row, 'OrderNo')).toBe(`#${o.key}`)
+    expect(cell(row, 'Customer Name')).toBe('Sal Paint')
+    expect(cell(row, 'Country')).toBe('US')
+    expect(cell(row, 'Province')).toBe('CO')
+    expect(cell(row, 'Address')).toBe('12 Main St, Apt 2')
+    expect(cell(row, 'Email')).toBe('sal@example.com')
+    expect(cell(row, 'Variants')).toBe('Pullover Hoodie / Orange / XL')
+    expect(cell(row, 'Product Name')).toBe('Jeep Hoodie - Pullover Hoodie / Orange / XL')
+    expect(cell(row, 'Quantity')).toBe(2)
+    expect(cell(row, 'SKU')).toBe('JM-HOODIE')
+    expect(cell(row, 'ProductLink')).toBe('https://cdn.shopify.com/s/files/preview.png')
+    expect(cell(row, 'Design')).toBe('https://drive.google.com/drive/folders/abc')
+    for (const h of ['Carrier', 'Order Status', 'Tracking ', 'TaxNumber', 'TotalAmount', 'Currency', 'Weight ( gram )', 'Image']) expect(cell(row, h)).toBeNull()
+    expect(tabs.ORDER[2]).toEqual(totalRow())
+    expect(requests).toEqual([])
+    expect((await line(o.id)).exportedToSupplierId).toBe(SUP)
+  })
+
+  it('an order staff already put in under its bare number is marked sent, not written again', async () => {
+    const o = await makeOrder()
+    tabs.ORDER.splice(2, 0, ['17/11/2026', o.number, 'USPS', 'Delivered', '9219790358939201235856'])
+    expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'ALREADY' })])
+    expect(writes).toEqual([])
+    expect((await line(o.id)).exportedToSupplierId).toBe(SUP)
+  })
+
+  it('stops when NAZA renames its key column', async () => {
+    tabs.ORDER[0] = NAZA_HEADERS.map(h => (h === 'OrderNo' ? 'Order No.' : h))
+    const o = await makeOrder()
+    await expect(push([o.id])).rejects.toThrow(/OrderNo/)
+    expect(writes).toEqual([])
+  })
+})
+
 describe('the rules a channel brings', () => {
   const rules = mango as SheetChannel
 

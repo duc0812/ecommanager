@@ -37,6 +37,7 @@ const SOURCE_OPTIONS: SourceOption[] = [
   { value: 'order.shippingAddress2', label: 'Address 2' },
   { value: 'order.shippingCity', label: 'City' },
   { value: 'order.shippingState', label: 'State / province' },
+  { value: 'order.shippingStateCode', label: 'State code (2 letters)' },
   { value: 'order.shippingZip', label: 'Postal code' },
   { value: 'order.shippingCountry', label: 'Country' },
   { value: 'order.financialStatus', label: 'Financial status' },

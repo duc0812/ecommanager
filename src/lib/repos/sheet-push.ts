@@ -8,7 +8,7 @@ import { listOrdersWithLines, markOrdersExported } from '@/lib/repos/orders'
 import { logHandoffEvent } from '@/lib/repos/push-export'
 import { pendingCardsForSupplier } from '@/lib/supplier-handoff'
 import { SheetsError, addGridRows, listTabs, paintRow, readRange, readWrittenRange, rowColors, tabProperties, writeRows } from '@/lib/google-sheets'
-import { DAY_SEPARATOR_COLOR, buildRow, collectKeys, enabledChannelFor, getSheetChannels, hasLine, lastDataRow, mapColumns, planRows, sameRow, sheetDate, sheetProduct, sizeLabel, tabNameFor, type SheetChannel, type SheetKeys } from '@/lib/sheet-channel'
+import { DAY_SEPARATOR_COLOR, buildRow, collectKeys, enabledChannelFor, getSheetChannels, hasLine, keyHeaders, lastDataRow, mapColumns, planRows, sameRow, sheetDate, sheetProduct, sizeLabel, tabNameFor, type SheetChannel, type SheetKeys } from '@/lib/sheet-channel'
 
 /** Tabs read for lines already sent: rows get copied to the next month's tab, and a late order can sit in an older one. */
 const TABS_BACK = 2
@@ -59,10 +59,11 @@ async function existingKeys(channel: SheetChannel, tabs: string[], at: Date): Pr
     if (!tabs.includes(tab)) continue
     const rows = await readRange(channel.spreadsheetId, tab, '1:100000')
     const heads = (rows[0] ?? []).map(h => h.trim().toLowerCase())
-    const number = heads.indexOf('order number')
+    const named = keyHeaders(channel)
+    const number = heads.indexOf(named.number.toLowerCase())
     // The vendor column is the second place a line key can sit; a sheet without one keys its rows by Order Number alone.
-    const vendor = heads.indexOf('order vendor')
-    if (number < 0) throw new SheetPushError(`Tab "${tab}" không có cột Order Number — không kiểm tra được trùng`, 'COLUMNS')
+    const vendor = heads.indexOf(named.vendor.toLowerCase())
+    if (number < 0) throw new SheetPushError(`Tab "${tab}" không có cột ${named.number} — không kiểm tra được trùng`, 'COLUMNS')
     collectKeys(rows.slice(1).map(r => ({ orderNumber: r[number] ?? '', vendor: vendor < 0 ? '' : r[vendor] ?? '' })), keys)
   }
   return keys

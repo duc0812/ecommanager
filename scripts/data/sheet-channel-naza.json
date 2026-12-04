@@ -1,0 +1,28 @@
+{
+  "supplierCode": "n",
+  "enabled": false,
+  "spreadsheetId": "1o1cmNPKmHCJ840w9yvZv5ZWDXVWbOVaavKpFytxjZ98",
+  "tabPattern": "ORDER",
+  "dateFormat": "{D}/{M}/{YYYY}",
+  "daySeparator": false,
+  "columns": [
+    { "header": "Date", "source": "order.sentDate" },
+    { "header": "OrderNo", "source": "line.lineRef" },
+    { "header": "Customer Name", "source": "order.shippingName" },
+    { "header": "Country", "source": "order.shippingCountry" },
+    { "header": "Province", "source": "order.shippingStateCode|order.shippingState" },
+    { "header": "City", "source": "order.shippingCity" },
+    { "header": "Address", "source": "order.shippingAddressFull" },
+    { "header": "Phone number", "source": "order.shippingPhone" },
+    { "header": "Email", "source": "order.customerEmail" },
+    { "header": "ZIP", "source": "order.shippingZip" },
+    { "header": "Variants", "source": "line.variantTitle" },
+    { "header": "Product Name", "source": "line.itemName" },
+    { "header": "NOTE", "source": "line.designNote" },
+    { "header": "Quantity", "source": "line.qty" },
+    { "header": "ProductLink", "source": "line.mockupLink" },
+    { "header": "SKU", "source": "line.supplierSku" },
+    { "header": "ảnh mockup", "source": "line.mockupLink" },
+    { "header": "Design", "source": "line.designDriveLink" }
+  ]
+}

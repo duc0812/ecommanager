@@ -5,6 +5,7 @@ import { acceptsApprovedArtwork } from '@/lib/supplier-artwork-policy'
 import type { OrderForCsv } from '@/lib/csv-template'
 import { DESIGN_AREA_SOURCE_PREFIX, MOCKUP_LINK_SOURCE } from '@/lib/csv-template'
 import { lineKeysOf } from '@/lib/order-lines'
+import { resolveStateCode } from '@/lib/shipping-address'
 import { effectiveBaseCost } from '@/lib/order-profit'
 import { pickExportDesignLink } from '@/lib/export-design'
 import { resolveExportDesignLinks, type ExportLinkProblem } from '@/lib/export-design-links'
@@ -106,6 +107,7 @@ export async function buildOrdersForCsv({ orders, supplierId, columns, perOrder,
         customerEmail: o.customerEmail,
         shippingCountry: o.shippingCountry,
         shippingState: o.shippingState,
+        shippingStateCode: resolveStateCode({ countryCode: o.shippingCountry, stateCode: o.shippingStateCode, state: o.shippingState }),
         shippingName: o.shippingName,
         shippingAddress1: o.shippingAddress1,
         shippingAddress2: o.shippingAddress2,

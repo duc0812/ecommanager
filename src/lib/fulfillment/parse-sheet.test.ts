@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseSheetUrl, parseSheetCsv, csvExportUrl } from './parse-sheet'
+import { parseSheetUrl, parseSheetCsv, csvExportUrl, cleanTracking } from './parse-sheet'
 
 describe('parseSheetUrl', () => {
   it('extracts id and gid from an edit URL with #gid', () => {
@@ -89,5 +89,38 @@ describe('parseSheetCsv', () => {
       { orderToken: '#LIT7000_2', tracking: 'UL5' },
       { orderToken: '#LIT7001', tracking: 'UL6' },
     ])
+  })
+
+  describe('the NAZA order sheet (OrderNo, Tracking with a trailing space, TOTAL rows)', () => {
+    const NAZA = 'Date,OrderNo,Carrier,Order Status,Tracking ,Customer Name,Country,Province,City,Address,Phone number,Email,ZIP,TaxNumber,TotalAmount\n'
+
+    it('reads OrderNo and Tracking, and skips the TOTAL row of a batch', () => {
+      const rows = parseSheetCsv(`${NAZA}17/11/2026,#REMI1200,USPS,Delivered,9219790358939201235856,Colleen Cottam,US,NV,Hiko,3259 Richardville Road,,a@b.c,89017,,"28,39"
+,,,,,,,,,,,,,TOTAL,"198,84"
+`)
+      expect(rows).toEqual([{ orderToken: '#REMI1200', tracking: '9219790358939201235856' }])
+    })
+
+    it('drops the [merged] tag NAZA puts on a parcel that carries several lines', () => {
+      const rows = parseSheetCsv(`${NAZA}28/11/2026,#LIT8025_1,wanb 8-13 days,Shipped,[merged] WNBAA0538631348YQ,B B,US,CA,SIMI VALLEY,4260 GERTRUDE ST
+28/11/2026,#LIT8025_2,wanb 8-13 days,Shipped,[merged] WNBAA0538631348YQ,B B,US,CA,SIMI VALLEY,4260 GERTRUDE ST
+`)
+      expect(rows).toEqual([
+        { orderToken: '#LIT8025_1', tracking: 'WNBAA0538631348YQ' },
+        { orderToken: '#LIT8025_2', tracking: 'WNBAA0538631348YQ' },
+      ])
+    })
+
+    it('keeps a row whose tracking is not filled yet out', () => {
+      expect(parseSheetCsv(`${NAZA}4/12/2026,#REMI1605_1,,,,Jo,CA,ON
+`)).toEqual([])
+    })
+  })
+
+  it('cleanTracking leaves a plain number alone and takes only a leading tag off', () => {
+    expect(cleanTracking(' WNBAA0538454085YQ ')).toBe('WNBAA0538454085YQ')
+    expect(cleanTracking('[merged] WNBAA0538631348YQ')).toBe('WNBAA0538631348YQ')
+    expect(cleanTracking('[merged][re-ship]  UL1')).toBe('UL1')
+    expect(cleanTracking('[merged]')).toBe('')
   })
 })

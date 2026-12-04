@@ -9,10 +9,11 @@ import { isCsvLocked, setCsvLocked } from '@/lib/csv-lock'
 import jomallChannel from '../../../../../scripts/data/sheet-channel-jomall.json'
 import mangoChannel from '../../../../../scripts/data/sheet-channel-mango.json'
 import go3dChannel from '../../../../../scripts/data/sheet-channel-go3d.json'
+import nazaChannel from '../../../../../scripts/data/sheet-channel-naza.json'
 
 export const dynamic = 'force-dynamic'
 
-const KNOWN_CHANNELS = [jomallChannel, mangoChannel, go3dChannel] as SheetChannel[]
+const KNOWN_CHANNELS = [jomallChannel, mangoChannel, go3dChannel, nazaChannel] as SheetChannel[]
 
 /** The saved channels, and the known ones not switched on yet. */
 async function allChannels(): Promise<SheetChannel[]> {

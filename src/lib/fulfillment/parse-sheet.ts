@@ -41,6 +41,11 @@ function lineKeyFromVendor(orderCell: string, vendorCell: string): string | null
   return `${order}${suffix}`
 }
 
+/** NAZA tags a parcel that carries several lines: "[merged] WNBAA0538631348YQ". The tag is no part of the number. */
+export function cleanTracking(cell: string): string {
+  return cell.trim().replace(/^(\[[^\]]*\]\s*)+/, '').trim()
+}
+
 export function parseSheetCsv(text: string): SheetRow[] {
   const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0)
   if (lines.length === 0) return []
@@ -62,7 +67,7 @@ export function parseSheetCsv(text: string): SheetRow[] {
   for (let i = start; i < lines.length; i++) {
     const cells = splitCsvLine(lines[i])
     const orderCell = (cells[orderCol] ?? '').trim()
-    const tracking = (trackCol === -1 ? cells[cells.length - 1] : cells[trackCol] ?? '').trim()
+    const tracking = cleanTracking(trackCol === -1 ? cells[cells.length - 1] : cells[trackCol] ?? '')
     if (!orderCell || !tracking) continue
     const fromVendor = vendorCol >= 0 ? lineKeyFromVendor(orderCell, cells[vendorCol] ?? '') : null
     const orderToken = fromVendor ?? orderCell

@@ -60,6 +60,8 @@ export type OrderForCsv = {
   customerEmail: string | null
   shippingCountry: string | null
   shippingState: string | null
+  /** 2-letter code (WI, ON) for US/CA, from the order or its state name; null elsewhere. */
+  shippingStateCode?: string | null
   shippingName?: string | null
   shippingAddress1?: string | null
   shippingAddress2?: string | null

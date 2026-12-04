@@ -19,6 +19,7 @@ const SOURCE_OPTIONS = [
   { value: 'order.customerEmail', label: 'Order — Customer Email' },
   { value: 'order.shippingCountry', label: 'Order — Country' },
   { value: 'order.shippingState', label: 'Order — State' },
+  { value: 'order.shippingStateCode', label: 'Order — State code (2 letters)' },
   { value: 'order.placedAt', label: 'Order — Placed At (ISO)' },
   { value: 'line.designSku', label: 'Line — Design SKU' },
   { value: 'line.lineKey', label: 'Line - Key' },

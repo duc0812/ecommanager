@@ -101,6 +101,12 @@ export function collectKeys(rows: { orderNumber: string; vendor: string }[], int
   return into
 }
 
+/** The headers whose cells hold the line key and the order code: the columns this channel writes them to (NAZA's "OrderNo"), else Order Number / Order Vendor. */
+export function keyHeaders(channel: Pick<SheetChannel, 'columns'>): { number: string; vendor: string } {
+  const headerOf = (source: string) => channel.columns.find(c => c.source === source && c.header?.trim())?.header?.trim()
+  return { number: headerOf('line.lineRef') ?? 'Order Number', vendor: headerOf('order.orderCode') ?? 'Order Vendor' }
+}
+
 /** Is this line already in the sheet? `LIT123_1R` is a redo, a different key from `LIT123_1`. */
 export function hasLine(keys: SheetKeys, lineKey: string): boolean {
   const key = lineKey.toUpperCase()
