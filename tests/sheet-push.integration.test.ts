@@ -438,7 +438,7 @@ describe('what stops a send', () => {
       await prisma.designArtwork.create({ data: { orderId: o.id, shopifyLineId: sibling.shopifyLineId, printArea: 'Print', version: 1, fileName: 'wrong.png', size: 1, mimeType: 'image/png', source: 'AUTO', widthPx: 1000, heightPx: 500 } })
     }
 
-    const preview = await previewSheetPush(SUP, [o.id])
+    const preview = await previewSheetPush(SUP, [o.id], AT)
     expect(preview).toMatchObject({ ready: 1, blocked: 1 })
     expect(preview.lines).toEqual([
       expect.objectContaining({ lineKey: o.key, blocked: false, message: null }),
@@ -457,14 +457,14 @@ describe('what stops a send', () => {
     expect((await prisma.orderLine.findUniqueOrThrow({ where: { id: sibling.id } })).exportedAt).toBeNull()
     expect(await prisma.supplierSheetWrite.findMany({ where: { orderId: o.id } })).toEqual([expect.objectContaining({ orderLineId: (await line(o.id)).id, status: 'WRITTEN' })])
 
-    expect(await previewSheetPush(SUP, [o.id])).toMatchObject({ ready: 0, blocked: 1 })
+    expect(await previewSheetPush(SUP, [o.id], AT)).toMatchObject({ ready: 0, blocked: 1 })
     expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: `${o.code}_2`, status: 'BLOCKED' })])
     expect(writes).toHaveLength(1)
 
     if (kind === 'mockup') await prisma.orderLine.update({ where: { id: sibling.id }, data: { previewCdnUrl: 'https://cdn.shopify.com/s/files/fixed.png' } })
     else if (kind === 'mapping') await prisma.orderLine.update({ where: { id: sibling.id }, data: { resolvedSupplierSku: 'JM-HOODIE' } })
     else await prisma.designArtwork.updateMany({ where: { orderId: o.id, shopifyLineId: sibling.shopifyLineId }, data: { widthPx: 2000, heightPx: 1000 } })
-    expect(await previewSheetPush(SUP, [o.id])).toMatchObject({ ready: 1, blocked: 0 })
+    expect(await previewSheetPush(SUP, [o.id], AT)).toMatchObject({ ready: 1, blocked: 0 })
     expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: `${o.code}_2`, status: 'WRITTEN' })])
     expect(writes).toHaveLength(2)
     expect(writes[1].rows).toHaveLength(1)
@@ -582,7 +582,7 @@ describe('the rest of the hub with the channel on', () => {
     const o = await makeOrder()
     const hub = await listHandoffHub({ q: o.number })
     expect(hub.tabs).toEqual([expect.objectContaining({ id: SUP, channel: 'SHEET', baseCostTotal: 39 })])
-    expect(await previewSheetPush(SUP, [o.id])).toEqual({ supplierName: 'Jomall Test', tabName: expect.stringMatching(/^ORDER /), ready: 1, blocked: 0, lines: [{ lineKey: o.key, supplierSku: 'JM-HOODIE', sku: 'GAF', size: 'XL', color: '', customName: 'Allyssa', blocked: false, message: null }] })
+    expect(await previewSheetPush(SUP, [o.id], AT)).toEqual({ supplierName: 'Jomall Test', tabName: TAB, ready: 1, blocked: 0, lines: [{ lineKey: o.key, supplierSku: 'JM-HOODIE', sku: 'GAF', size: 'XL', color: '', customName: 'Allyssa', blocked: false, message: null }] })
   })
 
   it('previews and writes the edited production size/name to the actual sheet columns', async () => {
@@ -596,7 +596,7 @@ describe('the rest of the hub with the channel on', () => {
     await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE' } })
     await prisma.orderLine.updateMany({ where: { orderId: o.id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/approved-large-marcie' } })
     await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
-    expect((await previewSheetPush(SUP, [o.id])).lines).toEqual([{ lineKey: o.key, supplierSku: 'EDIT-L', sku: 'GAF', size: 'L', color: '', customName: 'Marcie', blocked: false, message: null }])
+    expect((await previewSheetPush(SUP, [o.id], AT)).lines).toEqual([{ lineKey: o.key, supplierSku: 'EDIT-L', sku: 'GAF', size: 'L', color: '', customName: 'Marcie', blocked: false, message: null }])
     expect((await push([o.id])).results[0].status).toBe('WRITTEN')
     const row = writes[0].rows[0].map(c => c ?? '')
     expect(rowOf(row, 'Size')).toBe('L')
@@ -689,7 +689,7 @@ describe('Gỗ 3D approved artwork', () => {
         } })
       }
     }
-    expect(await previewSheetPush(SUP, [o.id])).toMatchObject({ ready: 1, blocked: 0 })
+    expect(await previewSheetPush(SUP, [o.id], AT)).toMatchObject({ ready: 1, blocked: 0 })
     const card = (await listHandoffHub({ q: o.number })).pending.find(c => c.order.id === o.id)!
     expect(card.lines[0].wrongSizeAreas).toEqual([])
     expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN' })])
@@ -704,7 +704,7 @@ describe('Gỗ 3D approved artwork', () => {
   it('keeps unapproved artwork out of the sheet even with an old design link', async () => {
     const o = await makeOrder({ preview: null })
     await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'REVIEW' } })
-    expect(await previewSheetPush(SUP, [o.id])).toMatchObject({ ready: 0 })
+    expect(await previewSheetPush(SUP, [o.id], AT)).toMatchObject({ ready: 0 })
     expect((await push([o.id])).results).toEqual([])
     expect(writes).toEqual([])
     expect((await line(o.id)).exportedAt).toBeNull()
@@ -934,7 +934,7 @@ describe('a line still in design beside a finished one', () => {
 
   it('writes the finished line only, keeps the order in design, and writes the other once approved', async () => {
     const o = await withOpenLine()
-    expect(await previewSheetPush(SUP, [o.id])).toMatchObject({ ready: 1, blocked: 0 })
+    expect(await previewSheetPush(SUP, [o.id], AT)).toMatchObject({ ready: 1, blocked: 0 })
     const first = await push([o.id])
     expect(first.results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN' })])
     expect(writes[0].rows).toHaveLength(1)

@@ -73,10 +73,10 @@ function warningMessage(warnings: HubWarning[], lineKey: string): string | null 
   return warnings.filter(w => w.lineKey === lineKey).map(w => `${w.lineKey}: ${HUB_WARNING_LABELS[w.code]}`).join('; ') || null
 }
 
-/** What a send would do, for the confirm box. Counts are per line, including orders with both valid and blocked lines. */
-export async function previewSheetPush(supplierId: string, orderIds?: string[]): Promise<SheetPushPreview> {
+/** What a send would do, for the confirm box. Counts are per line, including orders with both valid and blocked lines. `at` picks the tab, as for a send. */
+export async function previewSheetPush(supplierId: string, orderIds?: string[], at: Date = new Date()): Promise<SheetPushPreview> {
   const { supplier, channel } = await channelOf(supplierId)
-  const { tabName } = await openTab(channel, new Date())
+  const { tabName } = await openTab(channel, at)
   const cards = await pendingCardsForSupplier(supplierId, orderIds)
   const views = cards.map(c => hubView(c, supplierId))
   const lines = views.flatMap(v => v.lines.map(l => {
