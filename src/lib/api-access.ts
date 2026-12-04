@@ -72,6 +72,7 @@ export const API_ACCESS_RULES: ApiRule[] = [
   { prefix: '/api/fulfillment/catkissfish/orders/', suffix: '/preview', methods: READ, access: { adminOr: ['fulfillment_orders', 'fulfillment_export'] } },
   { prefix: '/api/fulfillment/catkissfish/orders/', suffix: '/push', methods: WRITE, access: { adminOr: ['fulfillment_export'] } },
   { prefix: '/api/fulfillment/catkissfish', methods: WRITE, access: 'ADMIN' },
+  { prefix: '/api/fulfillment/orders/', suffix: '/recover-phone', methods: ['POST'], access: { adminOr: ['fulfillment_export'] } },
   { prefix: '/api/fulfillment/toaddit/settings/test', exact: true, methods: ['POST'], access: 'ADMIN' },
   { prefix: '/api/fulfillment/toaddit/settings', exact: true, methods: ['PUT'], access: 'SUPERADMIN' },
   { prefix: '/api/fulfillment/toaddit/settings', exact: true, methods: READ, access: 'ADMIN' },

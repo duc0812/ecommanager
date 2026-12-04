@@ -17,7 +17,7 @@ export function csvExportUrl(ref: SheetRef): string {
 }
 
 // byOrderNumber: the sheet wrote the bare order number and the token is the line key from its Order Vendor column.
-export type SheetRow = { orderToken: string; tracking: string; byOrderNumber?: boolean }
+export type SheetRow = { orderToken: string; tracking: string; byOrderNumber?: boolean; strictLineKey?: boolean }
 
 function splitCsvLine(line: string): string[] {
   // Sheet data has no embedded commas/quotes, but tolerate simple quoted cells.

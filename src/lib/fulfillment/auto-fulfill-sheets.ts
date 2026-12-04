@@ -4,7 +4,7 @@ export const DEFAULT_MIN_AGE_DAYS = 5
 const SHEETS_KEY = 'auto_fulfill_sheets'
 const MIN_AGE_KEY = 'auto_fulfill_min_age_days'
 
-export type SheetConfig = { id: string; name: string; url: string; enabled: boolean }
+export type SheetConfig = { id: string; name: string; url: string; enabled: boolean; source?: 'jomall-orders'; minAgeDays?: number }
 
 // A sheet saved before it was shared by every store still carries storeBase; it is not read and not handed back.
 export function parseSheetsJson(value: string | null | undefined): SheetConfig[] {
@@ -19,6 +19,8 @@ export function parseSheetsJson(value: string | null | undefined): SheetConfig[]
       name: String(x.name ?? '').trim(),
       url: String(x.url).trim(),
       enabled: x.enabled !== false,
+      ...(x.source === 'jomall-orders' ? { source: 'jomall-orders' as const } : {}),
+      ...(typeof x.minAgeDays === 'number' && Number.isFinite(x.minAgeDays) && x.minAgeDays >= 0 ? { minAgeDays: Math.floor(x.minAgeDays) } : {}),
     }))
 }
 

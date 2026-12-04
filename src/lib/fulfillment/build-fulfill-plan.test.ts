@@ -4,6 +4,36 @@ import { normalizeBaseOrder, orderLineKey, groupByOrder, mergeSheetGroups, build
 const NOW = new Date('2026-09-05T00:00:00Z')
 const days = (n: number) => new Date(NOW.getTime() - n * 86_400_000)
 
+describe('supplier-specific order age', () => {
+  const input = {
+    baseOrder: 'LIT990', now: NOW, minAgeDays: 5, supplierMinAgeDays: { merchize: 2 }, displayFulfillmentStatus: 'UNFULFILLED',
+    shipments: [1, 2].map(n => ({ id: `s${n}`, lineKey: `LIT990_${n}`, shopifyLineId: `l${n}` })),
+    productLines: [
+      { shopifyLineId: 'l1', lineKey: 'LIT990_1', sent: true, supplier: 'Mangoshao' },
+      { shopifyLineId: 'l2', lineKey: 'LIT990_2', sent: true, supplier: 'merchize' },
+    ],
+    fulfillmentOrders: [{ id: 'fo', status: 'OPEN', lineItems: [1, 2].map(n => ({ id: `f${n}`, shopifyLineId: `l${n}`, remainingQuantity: 1, sku: null })) }],
+  }
+  it('at 2 days ships only the Merchize line of a mixed-supplier order; the other waits for 5', () => {
+    const p = buildFulfillmentPlan({ ...input, placedAt: days(2), rows: [
+      { lineKey: 'LIT990_1', tracking: 'M1', sheets: ['Mangoshao'] }, { lineKey: 'LIT990_2', tracking: 'T2', sheets: ['Merchize'] },
+    ] })
+    expect(p.status).toBe('will_fulfill')
+    expect(p.fulfillments).toEqual([{ fulfillmentOrderId: 'fo', lineItems: [{ id: 'f2', quantity: 1 }], tracking: 'T2', shipmentIds: ['s2'] }])
+    expect(p.openLineCount).toBe(2)
+  })
+  it('the explicit Merchize override also holds a supplier API tracking at 1 day', () => {
+    const p = buildFulfillmentPlan({ ...input, placedAt: days(1), rows: [{ lineKey: 'LIT990_2', tracking: 'API-T2', pushed: true }] })
+    expect(p.status).toBe('too_recent')
+    expect(p.fulfillments).toEqual([])
+  })
+  it('the Merchize API tracking becomes eligible at exactly 2 days', () => {
+    const p = buildFulfillmentPlan({ ...input, placedAt: days(2), rows: [{ lineKey: 'LIT990_2', tracking: 'API-T2', pushed: true }] })
+    expect(p.status).toBe('will_fulfill')
+    expect(p.fulfillments[0].lineItems).toEqual([{ id: 'f2', quantity: 1 }])
+  })
+})
+
 describe('normalizeBaseOrder / orderLineKey', () => {
   it('strips # and sub-order suffix for base', () => {
     expect(normalizeBaseOrder('#LIT2604_2')).toBe('LIT2604')

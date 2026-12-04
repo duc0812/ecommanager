@@ -173,6 +173,33 @@ describe('supplier print template routes', () => {
     expect(await prisma.designTask.count({ where: { orderId: EXPORTED_ID } })).toBe(0)
   })
 
+  it('narrows a generic template to its exact linked SKU without modifying its ID, files or geometry', async () => {
+    const scope = (body: unknown, supplierId = SUP, token = adminToken) => patchRoute(
+      req(`${base}/print-templates/${createdId}`, token, { method: 'PATCH', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+      { params: { id: supplierId, templateId: createdId } },
+    )
+    const read = () => prisma.printTemplate.findUniqueOrThrow({ where: { id: createdId }, include: { supplierProducts: true } })
+    const before = await read()
+    const request = { supplierSku: 'PT-30OZ' }
+    expect((await scope(request, SUP, supportToken)).status).toBe(403)
+    expect((await scope(request, SUP_OTHER)).status).toBe(404)
+    expect((await scope({ supplierSku: null })).status).toBe(400)
+    expect((await scope({ ...request, name: 'other' })).status).toBe(400)
+    expect((await scope({ supplierSku: 'PT-20OZ' })).status).toBe(409)
+    await prisma.supplierProduct.update({ where: { id: SP_20 }, data: { printTemplateId: createdId } })
+    expect((await scope(request)).status).toBe(409)
+    await prisma.supplierProduct.update({ where: { id: SP_20 }, data: { printTemplateId: null } })
+    expect((await read()).supplierSku).toBeNull()
+    const response = await scope(request)
+    expect(response.status).toBe(200)
+    expect((await response.json()).template).toMatchObject({ id: createdId, supplierSku: 'PT-30OZ', supplierProductIds: [SP_30] })
+    expect((await scope(request)).status).toBe(200)
+    const after = await read()
+    expect(after).toEqual({ ...before, supplierSku: 'PT-30OZ', updatedAt: after.updatedAt })
+    expect((await templateForLine({ orderId: OPEN_ID, resolvedSupplierId: SUP, resolvedSupplierSku: 'PT-30OZ' }, null))?.id).toBe(createdId)
+    expect((await templateForLine({ orderId: OPEN_ID, resolvedSupplierId: SUP, resolvedSupplierSku: 'UNRELATED' }, null))?.id).not.toBe(createdId)
+  })
+
   it('serves the guide from the new location and the source as an attachment', async () => {
     const g = await guideRoute(req(`http://localhost/api/design-studio/file/guide/${createdId}`, null), { params: { templateId: createdId } })
     expect(g.status).toBe(200)

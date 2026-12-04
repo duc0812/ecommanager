@@ -19,6 +19,30 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   const parsed = await readTemplateRequest(req)
   if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: parsed.status })
   const { fields } = parsed.value
+  if ('supplierSku' in fields) {
+    const sku = fields.supplierSku
+    if (Object.keys(fields).length !== 1 || parsed.value.source || parsed.value.guide ||
+        typeof sku !== 'string' || !sku.trim() || sku !== sku.trim()) {
+      return NextResponse.json({ error: 'Chỉ gửi supplierSku chính xác của biến thể đang liên kết' }, { status: 400 })
+    }
+    const linked = { supplierId: params.id, sku }
+    try {
+      // The link and previous scope are checked in the same statement as the update.
+      const row = await prisma.printTemplate.update({
+        where: { id: existing.id, supplierId: params.id, OR: [{ supplierSku: null }, { supplierSku: sku }],
+          supplierProducts: { some: linked, every: linked } },
+        data: { supplierSku: sku },
+        include: { supplierProducts: { select: { id: true } } },
+      })
+      return NextResponse.json({ template: templateDto(row), tasksTouched: 0 })
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      if (code === 'P2025' || code === 'P2002') {
+        return NextResponse.json({ error: 'SKU không khớp với liên kết hiện tại hoặc đã có rập riêng' }, { status: 409 })
+      }
+      throw error
+    }
+  }
   const v = validateTemplateFields(fields, fieldsOf(existing))
   if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 })
   const productIds = parseIdList(fields.supplierProductIds)

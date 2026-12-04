@@ -1,3 +1,5 @@
+import { resolveOrderPhone } from '@/lib/order-phone'
+
 export type ShopifyOrdersPage = {
   orders: ShopifyOrder[]
   hasNextPage: boolean
@@ -80,7 +82,9 @@ query SyncOrders($cursor: String, $query: String) {
       currentSubtotalPriceSet { shopMoney { amount } }
       currentTotalTaxSet { shopMoney { amount } }
       currentShippingPriceSet { shopMoney { amount } }
-      customer { email displayName }
+      phone
+      customer { email displayName phone defaultAddress { name countryCodeV2 } }
+      billingAddress { name countryCodeV2 phone }
       shippingAddress {
         name
         address1
@@ -198,7 +202,7 @@ export async function fetchOrdersPage(
       shippingAddress2: n.shippingAddress?.address2 ?? null,
       shippingCity: n.shippingAddress?.city ?? null,
       shippingZip: n.shippingAddress?.zip ?? null,
-      shippingPhone: n.shippingAddress?.phone ?? null,
+      shippingPhone: resolveOrderPhone(n)?.phone ?? null,
       lines: (n.lineItems?.nodes || []).map((l: any) => ({
         id: l.id,
         sku: l.sku || null,

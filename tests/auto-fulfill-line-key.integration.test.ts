@@ -4,7 +4,10 @@ const mocks = vi.hoisted(() => ({
   fetchSheetCsv: vi.fn(),
   fetchFulfillmentOrders: vi.fn(),
   createFulfillment: vi.fn(),
+  listTabs: vi.fn(),
+  readRange: vi.fn(),
 }))
+vi.mock('@/lib/google-sheets', () => ({ listTabs: mocks.listTabs, readRange: mocks.readRange }))
 vi.mock('@/lib/fulfillment/parse-sheet', async importOriginal => ({
   ...(await importOriginal<typeof import('@/lib/fulfillment/parse-sheet')>()),
   fetchSheetCsv: mocks.fetchSheetCsv,
@@ -23,6 +26,7 @@ const PROJECT = 'proj_lky'
 const MANGO = 'sup_lky_mango'
 const JOMALL = 'sup_lky_jomall'
 const PG = 'sup_lky_pg'
+const MERCHIZE = 'sup_lky_merchize'
 const NOW = new Date('2026-11-06T00:00:00Z')
 const PLACED = new Date('2026-10-20T00:00:00Z')
 const EXPORTED_AT = new Date('2026-10-22T00:00:00Z')
@@ -86,7 +90,7 @@ async function cleanup() {
   const stores = await prisma.shopifyStore.findMany({ where: { shop: SHOP }, select: { id: true } })
   await prisma.order.deleteMany({ where: { storeId: { in: stores.map(s => s.id) } } })
   await prisma.shopifyStore.deleteMany({ where: { shop: SHOP } })
-  await prisma.supplier.deleteMany({ where: { id: { in: [MANGO, JOMALL, PG] } } })
+  await prisma.supplier.deleteMany({ where: { id: { in: [MANGO, JOMALL, PG, MERCHIZE] } } })
   await prisma.project.deleteMany({ where: { id: PROJECT } })
 }
 
@@ -97,6 +101,7 @@ beforeAll(async () => {
   await prisma.supplier.create({ data: { id: MANGO, name: 'Mangoshao', code: 'LKYMANGO' } })
   await prisma.supplier.create({ data: { id: JOMALL, name: 'Jomall', code: 'LKYJOMALL' } })
   await prisma.supplier.create({ data: { id: PG, name: 'Pgprints', code: 'LKYPG' } })
+  await prisma.supplier.create({ data: { id: MERCHIZE, name: 'merchize', code: 'LKYMERCHIZE' } })
 })
 
 beforeEach(async () => {
@@ -115,6 +120,136 @@ beforeEach(async () => {
 afterAll(async () => { await cleanup() })
 
 describe('Auto Fulfilled fulfils the line a sheet row names, never the whole order', () => {
+  it('does not pre-settle a 2-day Merchize order as too recent under the 5-day global gate', async () => {
+    await makeOrder('LKY908', [{ supplierId: MANGO, shipment: true }, { supplierId: MERCHIZE, shipment: true }])
+    await prisma.order.update({ where: { id: orderId('LKY908') }, data: { placedAt: new Date(NOW.getTime() - 2 * 86400000) } })
+    mangoRows = ['11/4/2026,#LKY908,LKY908_1,SKU-1,MANGO-TRACK']
+    jomallRows = ['11/4/2026,#LKY908_2,LKY908,SKU-2,MERCHIZE-TRACK']
+    const result = await runAutoFulfill({ shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 5, now: NOW, apply: true,
+      sheets: [SHEETS[0], { ...SHEETS[1], name: 'Merchize', minAgeDays: 2 }] })
+    expect(rowOf(result, 'LKY908')).toMatchObject({ status: 'will_fulfill', fulfilledLines: 1 })
+    expect(calls()).toEqual([['FO-LKY908', ['FOL-LKY908-2'], 'MERCHIZE-TRACK']])
+    expect((await shipmentsOf('LKY908'))[0].shopifyFulfillmentId).toBeNull()
+    expect(await orderState('LKY908')).toEqual({ fulfillmentStatus: 'UNFULFILLED', pipelineStatus: 'EXPORTED' })
+  })
+
+  it('applies the 2-day supplier override to cached API tracking as well as sheet tracking', async () => {
+    await makeOrder('LKY909', [{ supplierId: MERCHIZE, shipment: true }])
+    await prisma.order.update({ where: { id: orderId('LKY909') }, data: { placedAt: new Date(NOW.getTime() - 86400000) } })
+    await prisma.shipment.updateMany({ where: { orderId: orderId('LKY909') }, data: { trackingNumber: 'MERCHIZE-API-TRACK' } })
+    await prisma.supplierOrderPush.create({ data: { orderId: orderId('LKY909'), supplierId: MERCHIZE, externalOrderId: 'lky909', status: 'CREATED', requestJson: '{}', exportMarked: true } })
+    const sheets = [{ ...SHEETS[1], name: 'Merchize', minAgeDays: 2 }]
+    const early = await runAutoFulfill({ shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 5, now: NOW, apply: true, sheets })
+    expect(rowOf(early, 'LKY909').status).toBe('too_recent')
+    expect(mocks.createFulfillment).not.toHaveBeenCalled()
+    await prisma.order.update({ where: { id: orderId('LKY909') }, data: { placedAt: new Date(NOW.getTime() - 2 * 86400000) } })
+    const due = await runAutoFulfill({ shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 5, now: NOW, apply: true, sheets })
+    expect(rowOf(due, 'LKY909').status).toBe('will_fulfill')
+    expect(calls()).toEqual([['FO-LKY909', ['FOL-LKY909-1'], 'MERCHIZE-API-TRACK']])
+  })
+
+  it('an all-source batch includes only the specified API-tracked product line and leaves its ready sibling untouched', async () => {
+    await makeOrder('LKY907', [{ supplierId: PG, shipment: true }, { supplierId: PG, shipment: true }])
+    for (const n of [1, 2]) await prisma.shipment.updateMany({ where: { orderId: orderId('LKY907'), lineKey: `LKY907_${n}` }, data: { trackingNumber: `PG-READY-907-${n}` } })
+    await prisma.supplierOrderPush.create({ data: { orderId: orderId('LKY907'), supplierId: PG, externalOrderId: 'lky907', status: 'CREATED', requestJson: '{}', exportMarked: true } })
+    const result = await runAutoFulfill({ shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 5, apply: true, now: NOW,
+      sheets: [], lineKeys: ['LKY907_2'], includePushed: true })
+    expect(rowOf(result, 'LKY907')).toMatchObject({ status: 'will_fulfill', fulfilledLines: 1 })
+    expect(calls()).toEqual([['FO-LKY907', ['FOL-LKY907-2'], 'PG-READY-907-2']])
+    expect((await shipmentsOf('LKY907'))[0]).toMatchObject({ lineKey: 'LKY907_1', shopifyFulfillmentId: null })
+    expect(await orderState('LKY907')).toEqual({ fulfillmentStatus: 'UNFULFILLED', pipelineStatus: 'EXPORTED' })
+  })
+
+  it('a line-scoped batch leaves another lastmile-ready line and an unrelated API push untouched', async () => {
+    await makeOrder('LKY905', [{ supplierId: JOMALL, shipment: true }, { supplierId: JOMALL, shipment: true }, { supplierId: JOMALL, shipment: true }])
+    await makeOrder('LKY906', [{ supplierId: PG, shipment: true }])
+    await prisma.shipment.updateMany({ where: { orderId: orderId('LKY906') }, data: { trackingNumber: 'PG-READY-906' } })
+    await prisma.supplierOrderPush.create({ data: { orderId: orderId('LKY906'), supplierId: PG, externalOrderId: 'lky906', status: 'CREATED', requestJson: '{}', exportMarked: true } })
+    mocks.listTabs.mockResolvedValue(['ORDER 11-2026'])
+    mocks.readRange.mockResolvedValue([
+      ['Order Number', 'Lastmile tracking number'], ['LKY905_2', 'LZ123456789US'], ['LKY905_3', 'LZ987654321US'],
+    ])
+    const result = await runAutoFulfill({
+      shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 7, apply: true, now: NOW, lineKeys: ['LKY905_2'],
+      sheets: [{ id: 'j-orders', name: 'Jomall', url: 'https://docs.google.com/spreadsheets/d/jomallOrders/edit', enabled: true, source: 'jomall-orders' }],
+    })
+    expect(result.ordersChecked).toBe(1)
+    expect(calls()).toEqual([['FO-LKY905', ['FOL-LKY905-2'], 'LZ123456789US']])
+    expect((await shipmentsOf('LKY905'))[2]).toMatchObject({ lineKey: 'LKY905_3', trackingNumber: null, shopifyFulfillmentId: null })
+    expect((await shipmentsOf('LKY906'))[0]).toMatchObject({ trackingNumber: 'PG-READY-906', shopifyFulfillmentId: null })
+    expect(await orderState('LKY905')).toEqual({ fulfillmentStatus: 'UNFULFILLED', pipelineStatus: 'EXPORTED' })
+  })
+
+  it('the strict source refuses a stale Shipment key even when both lines belong to Jomall', async () => {
+    await makeOrder('LKY904', [{ supplierId: JOMALL, shipment: true }, { supplierId: JOMALL, shipment: true }])
+    await prisma.shipment.updateMany({ where: { orderId: orderId('LKY904'), lineKey: 'LKY904_2' }, data: { shopifyLineId: lineId('LKY904', 1) } })
+    mocks.listTabs.mockResolvedValue(['ORDER 11-2026'])
+    mocks.readRange.mockResolvedValue([['Order Number', 'Lastmile tracking number'], ['LKY904_2', 'LZ123456789US']])
+    const result = await runAutoFulfill({
+      shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 7, apply: true, now: NOW,
+      sheets: [{ id: 'j-orders', name: 'Jomall', url: 'https://docs.google.com/spreadsheets/d/jomallOrders/edit', enabled: true, source: 'jomall-orders' }],
+    })
+    expect(rowOf(result, 'LKY904')).toMatchObject({ status: 'needs_manual', fulfilledLines: 0 })
+    expect(rowOf(result, 'LKY904').message).toContain('không khớp')
+    expect(mocks.createFulfillment).not.toHaveBeenCalled()
+  })
+
+  it('the strict Jomall source holds a bare order number even on a single-product order', async () => {
+    await makeOrder('LKY903', [{ supplierId: JOMALL, shipment: true }])
+    mocks.listTabs.mockResolvedValue(['ORDER 11-2026'])
+    mocks.readRange.mockResolvedValue([['Order Number', 'Lastmile tracking number'], ['LKY903', 'LZ123456789US']])
+    const result = await runAutoFulfill({
+      shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 7, apply: true, now: NOW,
+      sheets: [{ id: 'j-orders', name: 'Jomall', url: 'https://docs.google.com/spreadsheets/d/jomallOrders/edit', enabled: true, source: 'jomall-orders' }],
+    })
+    expect(rowOf(result, 'LKY903')).toMatchObject({ status: 'needs_manual', fulfilledLines: 0 })
+    expect(mocks.createFulfillment).not.toHaveBeenCalled()
+    expect((await shipmentsOf('LKY903'))[0].trackingNumber).toBeNull()
+  })
+
+  it('the Jomall order source previews without writes and applies only the exact listed line', async () => {
+    await makeOrder('LKY901', [{ supplierId: MANGO, shipment: true }, { supplierId: JOMALL, shipment: true }, { supplierId: JOMALL, shipment: true }])
+    mocks.listTabs.mockResolvedValue(['ORDER 11-2026', 'ORDER 12-2026', 'Tracking Check'])
+    mocks.readRange.mockImplementation(async (_id: string, tab: string) => [
+      ['Order Number', 'Order Vendor', 'Tracking', 'Lastmile tracking number'],
+      ...(tab === 'ORDER 11-2026' ? [['LKY901_2', 'LKY901', 'JMWL123456', 'LZ123456789US']] : []),
+    ])
+    const runOrders = (apply: boolean) => runAutoFulfill({
+      shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 7, apply, now: NOW,
+      sheets: [{ id: 'j-orders', name: 'Jomall', url: 'https://docs.google.com/spreadsheets/d/jomallOrders/edit', enabled: true, source: 'jomall-orders' }],
+    })
+    const before = await shipmentsOf('LKY901')
+    expect(rowOf(await runOrders(false), 'LKY901')).toMatchObject({ status: 'will_fulfill', fulfilledLines: 1, fulfillments: [{ lineKeys: ['LKY901_2'], tracking: 'LZ123456789US', lineCount: 1 }] })
+    expect(mocks.createFulfillment).not.toHaveBeenCalled()
+    expect(await shipmentsOf('LKY901')).toEqual(before)
+    expect(mocks.fetchSheetCsv).not.toHaveBeenCalled()
+    expect(rowOf(await runOrders(true), 'LKY901')).toMatchObject({ status: 'will_fulfill', fulfilledLines: 1 })
+    expect(calls()).toEqual([['FO-LKY901', ['FOL-LKY901-2'], 'LZ123456789US']])
+    expect(await shipmentsOf('LKY901')).toEqual([
+      expect.objectContaining({ lineKey: 'LKY901_1', trackingNumber: null, shopifyFulfillmentId: null }),
+      expect.objectContaining({ lineKey: 'LKY901_2', trackingNumber: 'LZ123456789US', shopifyFulfillmentId: 'gid://shopify/Fulfillment/lky' }),
+      expect.objectContaining({ lineKey: 'LKY901_3', trackingNumber: null, shopifyFulfillmentId: null }),
+    ])
+    expect(await orderState('LKY901')).toEqual({ fulfillmentStatus: 'UNFULFILLED', pipelineStatus: 'EXPORTED' })
+  })
+
+  it('a failed monthly tab yields an error and never applies an earlier tab or falls back to the old sheet', async () => {
+    await makeOrder('LKY902', [{ supplierId: JOMALL, shipment: true }])
+    mocks.listTabs.mockResolvedValue(['ORDER 11-2026', 'ORDER 12-2026'])
+    mocks.readRange.mockResolvedValueOnce([
+      ['Order Number', 'Lastmile tracking number'], ['LKY902_1', 'LZ123456789US'],
+    ]).mockRejectedValueOnce(new Error('timeout'))
+    const result = await runAutoFulfill({
+      shop: SHOP, accessToken: 'token-lky', storeId, minAgeDays: 7, apply: true, now: NOW,
+      sheets: [{ id: 'j-orders', name: 'Jomall', url: 'https://docs.google.com/spreadsheets/d/jomallOrders/edit', enabled: true, source: 'jomall-orders' }],
+    })
+    expect(result.errored).toBe(1)
+    expect(result.rows[0].message).toContain('ORDER 12-2026')
+    expect(mocks.createFulfillment).not.toHaveBeenCalled()
+    expect(mocks.fetchSheetCsv).not.toHaveBeenCalled()
+    expect((await shipmentsOf('LKY902'))[0].trackingNumber).toBeNull()
+  })
+
   it('a Mangoshao row (bare order number, line key in Order Vendor) fulfils only that line of a three-line order', async () => {
     await makeOrder('LKY1', [{}, {}, {}])
     mangoRows = ['11/4/2026,#LKY1,LKY1_2,SKU-2,MT1']

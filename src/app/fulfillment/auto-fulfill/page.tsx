@@ -5,7 +5,7 @@ import { StoreLabel } from '@/components/StoreFilter'
 import { useStoreFilter } from '@/lib/use-store-filter'
 import { splitNdjson } from '@/lib/tracking/ndjson-stream'
 
-type SheetConfig = { id: string; name: string; url: string; enabled: boolean }
+type SheetConfig = { id: string; name: string; url: string; enabled: boolean; source?: 'jomall-orders'; minAgeDays?: number }
 type FulfillmentDetail = { tracking: string; lineKeys: string[]; lineCount: number; addOn?: boolean }
 type ResultRow = { baseOrder: string; status: string; trackings: string[]; fulfilledLines: number; message?: string; fulfillments?: FulfillmentDetail[]; storeName?: string }
 
@@ -68,7 +68,10 @@ export default function AutoFulfillPage() {
     setRunning(true); setProgress(null); setRows([])
     setMessage(apply ? 'Đang Apply (tạo fulfillment)…' : 'Đang Preview…')
     try {
-      const res = await fetch(`/api/fulfillment/auto-fulfill/run?apply=${apply ? 1 : 0}`, { method: 'POST' })
+      const res = await fetch(`/api/fulfillment/auto-fulfill/run?apply=${apply ? 1 : 0}`, {
+        method: 'POST',
+        ...(!apply ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sheets, minAgeDays }) } : {}),
+      })
       if (!res.ok || !res.body) { const b = await res.json().catch(() => ({})); setMessage(`Lỗi: ${b.error ?? res.statusText}`); return }
       const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = ''; let doneMsg: any = null; let err: string | null = null; let pgMsg = ''; let trackMsg = ''
       for (;;) {
@@ -134,9 +137,14 @@ export default function AutoFulfillPage() {
           </div>
           <div className="space-y-sm">
             {sheets.map(s => (
-              <div key={s.id} className="grid grid-cols-1 md:grid-cols-[160px_1fr_auto_auto] gap-sm items-center">
+              <div key={s.id} className="grid grid-cols-1 md:grid-cols-[130px_1fr_190px_80px_auto_auto] gap-sm items-center">
                 <input value={s.name} onChange={e => patchSheet(s.id, { name: e.target.value })} placeholder="Tên supplier" className="border border-outline-variant/40 rounded-lg px-sm py-xs text-body-sm" />
                 <input value={s.url} onChange={e => patchSheet(s.id, { url: e.target.value })} placeholder="Link Google Sheet (link-view)" className="border border-outline-variant/40 rounded-lg px-sm py-xs text-body-sm font-mono" />
+                <select aria-label={`Nguồn tracking ${s.name}`} value={s.source ?? 'csv'} onChange={e => patchSheet(s.id, { source: e.target.value === 'jomall-orders' ? 'jomall-orders' : undefined })} className="border border-outline-variant/40 rounded-lg px-sm py-xs text-body-sm">
+                  <option value="csv">Sheet tracking</option>
+                  <option value="jomall-orders">Jomall: đơn hàng · lastmile</option>
+                </select>
+                <input aria-label={`Ngưỡng ngày riêng ${s.name}`} type="number" min={0} value={s.minAgeDays ?? ''} placeholder={String(minAgeDays)} title="Để trống để dùng ngưỡng chung" onChange={e => patchSheet(s.id, { minAgeDays: e.target.value === '' ? undefined : Number(e.target.value) })} className="border border-outline-variant/40 rounded-lg px-sm py-xs text-body-sm" />
                 <label className="text-label-sm flex items-center gap-xs"><input type="checkbox" checked={s.enabled} onChange={e => patchSheet(s.id, { enabled: e.target.checked })} /> Bật</label>
                 <button onClick={() => removeSheet(s.id)} className="text-error text-label-sm">Xóa</button>
               </div>
@@ -144,6 +152,7 @@ export default function AutoFulfillPage() {
           </div>
           <button onClick={addSheet} className="mt-md text-secondary text-label-md">+ Thêm sheet</button>
           <p className="text-label-sm text-on-surface-variant mt-sm">Mỗi sheet phải chia sẻ &quot;Anyone with the link → Viewer&quot;. Sheet dùng chung cho mọi store: tool tự chia dòng theo tiền tố mã đơn (LIT, REMI…) và fulfill bằng token và link tracking của đúng store. Cron chạy 03:30 hằng ngày (tự Apply).</p>
+          <p className="text-label-sm text-on-surface-variant mt-sm">Nguồn đơn hàng Jomall dùng kết nối Google Sheets, đọc mọi tab ORDER theo tháng và chỉ lấy lastmile của đúng linekey. Dòng chưa có lastmile tiếp tục chờ; mã đầu JM không được dùng thay.</p>
         </div>
 
         <div className="bg-surface-container-lowest rounded-xl border border-outline-variant/20 overflow-hidden">

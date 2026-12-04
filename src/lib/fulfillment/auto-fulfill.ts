@@ -1,12 +1,14 @@
 import { prisma } from '@/lib/db'
 import { fetchSheetCsv, parseSheetCsv, csvExportUrl, parseSheetUrl } from './parse-sheet'
 import { type SheetConfig } from './auto-fulfill-sheets'
-import { groupByOrder, mergeSheetGroups, buildFulfillmentPlan, type OrderPlanStatus, type OrderRow } from './build-fulfill-plan'
+import { groupByOrder, mergeSheetGroups, buildFulfillmentPlan, rowMinAgeDays, type OrderPlanStatus, type OrderRow } from './build-fulfill-plan'
 import { fetchOrderFulfillmentOrdersByNames, createFulfillment } from '@/lib/shopify-orders'
 import { isNonProductLine, lineKeysOf } from '@/lib/order-lines'
 import { needsFileLines, pushedShopifyLineIds } from '@/lib/line-export'
 import { sentFileLines } from '@/lib/repos/push-export'
 import { vnepacketShipmentRows } from '@/lib/repos/vnepacket-tracking'
+import { listTabs, readRange } from '@/lib/google-sheets'
+import { readJomallOrderTracking } from './jomall-order-tracking'
 
 export type FulfillmentDetail = { tracking: string; lineKeys: string[]; lineCount: number; addOn?: boolean }
 export type OrderResultRow = { baseOrder: string; status: OrderPlanStatus; trackings: string[]; fulfilledLines: number; message?: string; fulfillments?: FulfillmentDetail[]; shop?: string; storeName?: string }
@@ -90,9 +92,14 @@ export async function readAutoFulfillSheets(
     onStage?.('sheets', sheetsRead++, enabledSheets.length)
     const ref = parseSheetUrl(sheet.url)
     if (!ref) continue
-    let text: string
     try {
-      text = await fetchSheetCsv(csvExportUrl(ref))
+      if (sheet.source === 'jomall-orders' && sheet.name.trim().toLowerCase() !== 'jomall') {
+        throw new Error('Nguồn đơn hàng Jomall phải có tên supplier Jomall')
+      }
+      const rows = sheet.source === 'jomall-orders'
+        ? await readJomallOrderTracking(ref.spreadsheetId, { listTabs, readRange })
+        : parseSheetCsv(await fetchSheetCsv(csvExportUrl(ref)))
+      data.push({ name: sheet.name, groups: groupByOrder(rows) })
     } catch (e: any) {
       errorRows.push({
         baseOrder: `(sheet: ${sheet.name || sheet.url})`, status: 'error', trackings: [], fulfilledLines: 0,
@@ -100,7 +107,6 @@ export async function readAutoFulfillSheets(
       })
       continue
     }
-    data.push({ name: sheet.name, groups: groupByOrder(parseSheetCsv(text)) })
   }
   return { sheets: data, errorRows }
 }
@@ -115,6 +121,9 @@ export async function runAutoFulfill(opts: {
   sheets: SheetConfig[]
   sheetData?: SheetData[]
   minAgeDays: number; apply: boolean; now?: Date
+  lineKeys?: string[]
+  includePushed?: boolean
+  supplierMinAgeDays?: Record<string, number>
   onProgress?: (done: number, total: number) => void
   // Fires during the slow read phase (sheets, then ~1 Shopify request per 25 orders) so a
   // streaming caller can keep sending bytes; nginx drops a request that is silent for 60s.
@@ -130,11 +139,19 @@ export async function runAutoFulfill(opts: {
   const read = opts.sheetData ? { sheets: opts.sheetData, errorRows: [] as OrderResultRow[] } : await readAutoFulfillSheets(opts.sheets, opts.onStage)
   const sheetErrorRows = read.errorRows
   for (const sheet of read.sheets) mergeSheetGroups(byOrder, sheet.groups, sheet.name)
-  const pushed = await pushedShipmentRows(opts.storeId)
+  const includePushed = !opts.lineKeys || opts.includePushed === true
+  const pushed = includePushed ? await pushedShipmentRows(opts.storeId) : new Map<string, OrderRow[]>()
   // Gỗ 3D and In House have no push: its parcels come from VNEpacket once the HPW warehouse checked them in, and count as pushed rows.
-  for (const [base, rows] of Array.from(await vnepacketShipmentRows(opts.storeId))) pushed.set(base, [...(pushed.get(base) ?? []), ...rows])
+  if (includePushed) for (const [base, rows] of Array.from(await vnepacketShipmentRows(opts.storeId))) pushed.set(base, [...(pushed.get(base) ?? []), ...rows])
   mergeSheetGroups(byOrder, new Map(Array.from(pushed, ([base, rows]) => [base, rows.map(r => ({ ...r, pushed: true }))])))
-  const minAgeFor = (base: string) => (pushed.has(base) ? 0 : opts.minAgeDays)
+  if (opts.lineKeys) {
+    const allowed = new Set(opts.lineKeys)
+    for (const [base, entry] of Array.from(byOrder)) {
+      entry.rows = entry.rows.filter(r => allowed.has(r.lineKey)).map(r => ({ ...r, strictLineKey: true }))
+      if (!entry.rows.length) byOrder.delete(base)
+    }
+  }
+  const supplierMinAgeDays = { ...Object.fromEntries(opts.sheets.filter(s => s.minAgeDays != null).map(s => [s.name.trim().toLowerCase(), s.minAgeDays as number])), ...opts.supplierMinAgeDays }
 
   const names = Array.from(byOrder.keys())
   const summary: AutoFulfillSummary = {
@@ -157,6 +174,14 @@ export async function runAutoFulfill(opts: {
     },
   })
   const dbByName = new Map(orders.map(o => [o.shopifyOrderNumber.replace(/^#/, ''), o]))
+  const suppliers = orders.length ? await prisma.supplier.findMany({ select: { id: true, name: true } }) : []
+  const supplierName = new Map(suppliers.map(s => [s.id, s.name]))
+  const minAgeFor = (base: string) => {
+    const db = dbByName.get(base)
+    const keys = db ? lineKeysOf(db.shopifyOrderNumber, db.lines) : new Map<string, string>()
+    const byKey = new Map((db?.lines ?? []).filter(l => !isNonProductLine(l)).map(l => [keys.get(l.shopifyLineId) as string, supplierName.get(l.exportedToSupplierId ?? l.resolvedSupplierId ?? '')]))
+    return Math.min(...(byOrder.get(base)?.rows ?? []).map(r => rowMinAgeDays(r, opts.minAgeDays, byKey, supplierMinAgeDays)))
+  }
 
   // The sheets keep every order ever shipped, so most rows are long done. Settle those from the
   // DB and only ask Shopify (needed anyway for fulfillment-order ids) about the rest.
@@ -169,8 +194,6 @@ export async function runAutoFulfill(opts: {
     (done, total) => opts.onStage?.('shopify', done, total))
 
   // A read-back sheet is named after its supplier: a line's supplier is the one it was exported to, else the one it maps to.
-  const suppliers = names.some(n => !settled.has(n) && dbByName.has(n)) ? await prisma.supplier.findMany({ select: { id: true, name: true } }) : []
-  const supplierName = new Map(suppliers.map(s => [s.id, s.name]))
   // A push stored before Shopify line ids were recorded, whose OrderLine ids the order sync replaced, is read by the files it
   // sent. Only those few pushes have their request loaded.
   const stale = names.filter(n => !settled.has(n)).flatMap(n => {
@@ -208,7 +231,7 @@ export async function runAutoFulfill(opts: {
       productLines: db ? productLinesFor(db) : undefined,
       placedAt: db?.placedAt ?? (fo ? new Date(fo.createdAt) : null),
       // The plan lets pushed rows through at any age and holds the sheet rows of the same order to the gate.
-      now, minAgeDays: opts.minAgeDays,
+      now, minAgeDays: opts.minAgeDays, supplierMinAgeDays,
     })
     const plannedLines = plan.fulfillments.reduce((sum, f) => sum + f.lineItems.length, 0)
     evaluated.push({ base, plan, db, fulfilledLines: opts.apply ? 0 : plannedLines })

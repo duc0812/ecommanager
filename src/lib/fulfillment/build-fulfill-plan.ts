@@ -17,7 +17,7 @@ export function groupByOrder(rows: SheetRow[]): Map<string, OrderRow[]> {
   for (const r of rows) {
     const base = normalizeBaseOrder(r.orderToken)
     const arr = g.get(base) ?? []
-    arr.push({ lineKey: orderLineKey(r.orderToken), tracking: r.tracking.trim(), ...(r.byOrderNumber ? { byOrderNumber: true } : {}) })
+    arr.push({ lineKey: orderLineKey(r.orderToken), tracking: r.tracking.trim(), ...(r.byOrderNumber ? { byOrderNumber: true } : {}), ...(r.strictLineKey ? { strictLineKey: true } : {}) })
     g.set(base, arr)
   }
   return g
@@ -26,7 +26,7 @@ export function groupByOrder(rows: SheetRow[]): Map<string, OrderRow[]> {
 // sheets: the read-back sheets that wrote the row (each one is a supplier's). pushed: the row is the tracking an API push
 // brought back, already tied to the push's supplier. byOrderNumber: the sheet wrote the bare order number, so the line is
 // found by its key among the order's own lines (an open order has no Shipment row yet).
-export type OrderRow = { lineKey: string; tracking: string; sheets?: string[]; pushed?: boolean; byOrderNumber?: boolean }
+export type OrderRow = { lineKey: string; tracking: string; sheets?: string[]; pushed?: boolean; byOrderNumber?: boolean; strictLineKey?: boolean }
 
 // Merge one sheet's grouped rows into the accumulator. A multi-supplier order lists its
 // sub-orders across DIFFERENT supplier sheets, so rows must be MERGED — dropping an order
@@ -51,6 +51,7 @@ export function mergeSheetGroups(
       }
       if (r.sheets) same.sheets = Array.from(new Set([...(same.sheets ?? []), ...r.sheets]))
       if (r.pushed) same.pushed = true
+      if (r.strictLineKey) same.strictLineKey = true
     }
   }
 }
@@ -63,6 +64,14 @@ export type OrderPlanStatus = 'will_fulfill' | 'too_recent' | 'already_fulfilled
 export type OrderPlan = { baseOrder: string; status: OrderPlanStatus; fulfillments: PlannedFulfillment[]; message?: string; ageDays?: number; openLineCount?: number; hasHeldLines?: boolean }
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+export function rowMinAgeDays(row: OrderRow, defaultDays: number, suppliers: Map<string, string | null | undefined>, overrides: Record<string, number> = {}): number {
+  const supplier = suppliers.get(row.lineKey)?.trim().toLowerCase()
+  if (supplier && overrides[supplier] != null) return overrides[supplier]
+  if (row.pushed) return 0
+  if (row.sheets?.length) return Math.max(...row.sheets.map(s => overrides[s.trim().toLowerCase()] ?? defaultDays))
+  return defaultDays
+}
 
 export function buildFulfillmentPlan(input: {
   baseOrder: string
@@ -83,6 +92,7 @@ export function buildFulfillmentPlan(input: {
   placedAt: Date | null
   now: Date
   minAgeDays: number
+  supplierMinAgeDays?: Record<string, number>
 }): OrderPlan {
   const { baseOrder } = input
   const done = (status: OrderPlanStatus, message?: string, ageDays?: number): OrderPlan =>
@@ -94,8 +104,9 @@ export function buildFulfillmentPlan(input: {
   const ageDays = Math.floor((input.now.getTime() - input.placedAt.getTime()) / 86_400_000)
   // A sheet tracking waits for the age gate (it can be a label printed before the parcel left). A tracking an API push
   // brought back exists only once the parcel shipped, so those rows go out at any age.
-  const liveRows = ageDays < input.minAgeDays ? input.rows.filter(r => r.pushed) : input.rows
-  if (liveRows.length === 0 && ageDays < input.minAgeDays) return done('too_recent', `Mới ${ageDays} ngày`, ageDays)
+  const suppliersByKey = new Map((input.productLines ?? []).map(l => [l.lineKey, l.supplier]))
+  const liveRows = input.rows.filter(r => ageDays >= rowMinAgeDays(r, input.minAgeDays, suppliersByKey, input.supplierMinAgeDays))
+  if (liveRows.length === 0 && (input.rows.length > 0 || ageDays < input.minAgeDays)) return done('too_recent', `Mới ${ageDays} ngày`, ageDays)
 
   if ((input.displayFulfillmentStatus ?? '').toUpperCase() === 'FULFILLED') return done('already_fulfilled', undefined, ageDays)
 
@@ -164,6 +175,9 @@ export function buildFulfillmentPlan(input: {
   const MIXED = 'Sheet vừa có dòng cả đơn vừa có dòng lẻ cho cùng đơn'
 
   const judge = (rows: OrderRow[], sheets: string[]): { picks: Pick[] } | { held: string } => {
+    if (rows.some(r => r.strictLineKey && !/^[A-Z][A-Z0-9]*\d[A-Z0-9]*(?:_\d+)+$/.test(r.lineKey))) {
+      return { held: 'Sheet đơn hàng Jomall thiếu linekey chính xác — không fulfill theo số đơn hoặc mã ship lại' }
+    }
     const whole = rows.filter(r => isWholeOrderRow(r.lineKey))
     const keyed = rows.filter(r => !isWholeOrderRow(r.lineKey))
     const byNumber = rows.filter(r => r.byOrderNumber).length
@@ -209,6 +223,9 @@ export function buildFulfillmentPlan(input: {
       const ship = row.byOrderNumber ? undefined : shipmentByLineKey.get(row.lineKey)
       const lineId = row.byOrderNumber ? lineIdByKey.get(row.lineKey) : ship?.shopifyLineId
       if (!lineId) return { held: `Không map được ${row.lineKey} sang line Shopify` }
+      if (row.strictLineKey && lineIdByKey.get(row.lineKey) !== lineId) {
+        return { held: `Linekey ${row.lineKey} không khớp giữa đơn hiện tại và Shipment — kiểm tra tay trước khi fulfill` }
+      }
       const recorded = row.byOrderNumber ? shipmentByLineKey.get(row.lineKey) : undefined
       if (recorded && recorded.shopifyLineId !== lineId) {
         return { held: `Mã ${row.lineKey} giờ là dòng khác với dòng Shipment đã ghi cho mã này — kiểm tra tay trước khi fulfill` }

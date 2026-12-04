@@ -33,12 +33,22 @@ export async function runAutoFulfillAllStores(opts: {
   sheets: SheetConfig[]
   minAgeDays: number
   apply: boolean
+  lineKeys?: string[]
+  includePushed?: boolean
   now?: Date
   onProgress?: (shop: string, done: number, total: number) => void
   onStage?: (shop: string | null, stage: AutoFulfillStage, done: number, total: number) => void
 }): Promise<{ results: StoreRunResult<AutoFulfillSummary>[]; summary: AutoFulfillSummary | null }> {
   const connected = await listConnectedStores()
   const read = await readAutoFulfillSheets(opts.sheets, (stage, done, total) => opts.onStage?.(null, stage, done, total))
+  if (opts.lineKeys) {
+    const allowed = new Set(opts.lineKeys)
+    for (const sheet of read.sheets) for (const [base, rows] of Array.from(sheet.groups)) {
+      const selected = rows.filter(r => allowed.has(r.lineKey))
+      if (selected.length) sheet.groups.set(base, selected)
+      else sheet.groups.delete(base)
+    }
+  }
 
   const ownerOf = new Map<string, ConnectedStore>()
   const unownedBases: string[] = []
@@ -60,7 +70,8 @@ export async function runAutoFulfillAllStores(opts: {
   const results = await forEachConnectedStore('auto-fulfill', (conn, store) => runAutoFulfill({
     shop: conn.shop, accessToken: conn.token, storeId: conn.storeId, storeName: store.projectName ?? store.shop, trackingPageUrl: store.trackingPageUrl,
     sheets: [], sheetData: sheetsOf(store.id),
-    minAgeDays: opts.minAgeDays, apply: opts.apply, now: opts.now,
+    supplierMinAgeDays: Object.fromEntries(opts.sheets.filter(s => s.minAgeDays != null).map(s => [s.name.trim().toLowerCase(), s.minAgeDays as number])),
+    minAgeDays: opts.minAgeDays, apply: opts.apply, now: opts.now, ...(opts.lineKeys ? { lineKeys: opts.lineKeys, includePushed: opts.includePushed } : {}),
     onProgress: (done, total) => opts.onProgress?.(conn.shop, done, total),
     onStage: (stage, done, total) => opts.onStage?.(conn.shop, stage, done, total),
   }))

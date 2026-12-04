@@ -332,6 +332,17 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
   const refreshPush = () => act('refresh', {}, d =>
     d.found ? `Trạng thái bên xưởng: ${d.push?.remoteStatus ?? 'không rõ'}` : `${name} không trả về đơn này`)
 
+  async function recoverPhone() {
+    setBusy('recover-phone'); setError(''); setInfo(''); setConfirming(false)
+    const r = await call(`/api/fulfillment/orders/${encodeURIComponent(orderId)}/recover-phone`, postInit({}))
+    setBusy('')
+    if (!r.ok) setError(r.error)
+    else if (r.data.status === 'missing') setInfo('Shopify chưa có SĐT phù hợp. Bổ sung SĐT thật trong đơn Shopify rồi bấm lấy lại. Đơn tiếp tục chờ bổ sung liên hệ.')
+    else setInfo('Đã kiểm tra SĐT của đơn. Xem lại thông tin giao hàng trước khi gửi.')
+    await load()
+    onChanged?.()
+  }
+
   const payload = preview?.payload as Payload | null | undefined
   const shipInfo = payload?.shipping_info
   const pack = payload?.packages?.[0]
@@ -420,6 +431,10 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
                 </>
               )}
               <IssueList issues={preview.issues} />
+              {supplier === 'toaddit' && !address?.phone?.trim() && <section className="rounded-xl border border-amber-300 p-md space-y-sm">
+                <p className="text-body-sm">Đơn thiếu SĐT liên hệ. Lấy số từ Shopify; nếu chưa có, bổ sung SĐT thật trong đơn Shopify rồi thử lại.</p>
+                <button type="button" className={btn} disabled={!!busy || loading || !canSend} onClick={() => void recoverPhone()}>Lấy SĐT từ Shopify</button>
+              </section>}
             </>
           )}
 
