@@ -165,6 +165,8 @@ const CLASSIFIED: Record<string, Check[]> = {
     ['GET', '/api/fulfillment/pgprints/orders/o1/preview', 'forbidden'],
     ['POST', '/api/fulfillment/pgprints/orders/o1/push', 'forbidden'],
   ],
+  // The push modal's Toaddit phone recovery writes the Shopify phone onto the order; api-access gates it like a push (adminOr fulfillment_export).
+  '/api/fulfillment/orders/:p/recover-phone': [['POST', '/api/fulfillment/orders/o1/recover-phone', 'forbidden']],
   '/api/projects/seller-commission': [['GET', '/api/projects/seller-commission', 'forbidden']],
   '/api/meta/sync-insights': [['POST', '/api/meta/sync-insights', 'forbidden']],
   '/api/meta/sync-campaign-insights': [['POST', '/api/meta/sync-campaign-insights', 'forbidden']],
