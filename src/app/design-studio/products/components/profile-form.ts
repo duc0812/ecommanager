@@ -3,7 +3,7 @@ import type { OverrideRow, ProfileOverride, SupplierProductOption } from './type
 export function toOverrideRows(overrides: ProfileOverride[]): OverrideRow[] {
   return overrides.map(o => {
     const [first, ...rest] = Object.entries(o.combo)
-    return { option: first?.[0] ?? '', value: first?.[1] ?? '', extra: Object.fromEntries(rest), supplierProductId: o.supplierProductId }
+    return { option: first?.[0] ?? '', value: first?.[1] ?? '', extra: Object.fromEntries(rest), supplierProductId: o.supplierProductId, dropship: o.dropship === true }
   })
 }
 
@@ -15,7 +15,7 @@ export function overrideRowsToPayload(rows: OverrideRow[]): { ok: true; override
     if (!option && !value && !r.supplierProductId && Object.keys(r.extra).length === 0) continue
     if (!option || !value) return { ok: false, error: `Ghi đè dòng ${i + 1}: cần cả tên option và giá trị` }
     if (!r.supplierProductId) return { ok: false, error: `Ghi đè dòng ${i + 1}: chọn sản phẩm xưởng` }
-    out.push({ combo: { [option]: value, ...r.extra }, supplierProductId: r.supplierProductId })
+    out.push({ combo: { [option]: value, ...r.extra }, supplierProductId: r.supplierProductId, ...(r.dropship ? { dropship: true } : {}) })
   }
   return { ok: true, overrides: out }
 }

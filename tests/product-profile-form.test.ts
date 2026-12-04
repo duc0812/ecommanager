@@ -11,10 +11,18 @@ describe('override rows', () => {
     expect(payload.ok && JSON.stringify(payload.overrides)).toBe(JSON.stringify(overrides))
   })
 
+  it('keeps the dropship mark of an override row, and writes none for a printed variant', () => {
+    const overrides = [{ combo: { 'Robe Type': 'Long Robe (No Heating)' }, supplierProductId: 'naza', dropship: true }, { combo: { 'Robe Type': 'Classic Robe' }, supplierProductId: 'mango' }]
+    const rows = toOverrideRows(overrides)
+    expect(rows.map(r => r.dropship)).toEqual([true, false])
+    const payload = overrideRowsToPayload(rows)
+    expect(payload.ok && JSON.stringify(payload.overrides)).toBe(JSON.stringify(overrides))
+  })
+
   it('skips blank rows and rejects half-filled ones', () => {
-    expect(overrideRowsToPayload([{ option: '', value: '', extra: {}, supplierProductId: '' }])).toEqual({ ok: true, overrides: [] })
-    expect(overrideRowsToPayload([{ option: 'Size', value: '', extra: {}, supplierProductId: 'sp1' }]).ok).toBe(false)
-    expect(overrideRowsToPayload([{ option: 'Size', value: 'XL', extra: {}, supplierProductId: '' }]).ok).toBe(false)
+    expect(overrideRowsToPayload([{ option: '', value: '', extra: {}, supplierProductId: '', dropship: false }])).toEqual({ ok: true, overrides: [] })
+    expect(overrideRowsToPayload([{ option: 'Size', value: '', extra: {}, supplierProductId: 'sp1', dropship: false }]).ok).toBe(false)
+    expect(overrideRowsToPayload([{ option: 'Size', value: 'XL', extra: {}, supplierProductId: '', dropship: false }]).ok).toBe(false)
   })
 
   it('collects the suppliers of the referenced products', () => {

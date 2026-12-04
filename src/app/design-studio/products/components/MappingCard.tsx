@@ -116,7 +116,7 @@ export default function MappingCard({ detail, canEdit, onSaved }: {
     if (!r.ok) { setSaving(false); setError(r.error); return }
     const { ordersUpdated, tasksTouched, errors } = r.data.reevaluation
     const ds = r.data.dropship
-    setMessage(`Đã lưu mapping · cập nhật ${ordersUpdated} đơn · ${tasksTouched} task${ds ? ` · dropship: ${ds.lines} dòng đổi, ${ds.tasks} task ${form.dropship ? 'huỷ' : 'mở lại'}` : ''}`)
+    setMessage(`Đã lưu mapping · cập nhật ${ordersUpdated} đơn · ${tasksTouched} task${ds ? ` · dropship: ${ds.lines} dòng đổi, ${ds.tasks} task huỷ/mở lại` : ''}`)
     if (errors.length > 0) setError(`Đồng bộ task lỗi: ${errors.join('; ')}`)
     const fresh = await onSaved()
     if (fresh) {
@@ -145,7 +145,7 @@ export default function MappingCard({ detail, canEdit, onSaved }: {
             <input type="checkbox" className="mt-[3px]" checked={form.dropship} onChange={e => set('dropship', e.target.checked)} />
             <span className="flex flex-col gap-[2px]">
               <span className="text-body-sm font-semibold text-on-surface inline-flex items-center gap-xs"><Icon name="local_shipping" className="text-[18px] text-secondary" />Dropship — không cần design</span>
-              <span className="text-label-sm text-on-surface-variant">Hàng mua sẵn từ xưởng: không tạo task design, không cần file in / mockup. Dòng hiện ở tab Dropship để map xưởng rồi gửi (CSV hoặc API Bondre). Lưu xong, task design đang mở của sản phẩm này tự huỷ; bỏ chọn thì mở lại.</span>
+              <span className="text-label-sm text-on-surface-variant">Hàng mua sẵn từ xưởng: không tạo task design, không cần file in / mockup. Dòng hiện ở tab Dropship để map xưởng rồi gửi (CSV, sheet hoặc API Bondre). Lưu xong, task design đang mở của sản phẩm này tự huỷ; bỏ chọn thì mở lại. Chỉ vài biến thể mua sẵn: để trống ô này, tích Dropship ở dòng ghi đè của biến thể đó.</span>
             </span>
           </label>
           <Section icon="factory" title="Xưởng mặc định">
@@ -201,13 +201,19 @@ export default function MappingCard({ detail, canEdit, onSaved }: {
                       </button>
                     )}
                   </div>
-                  {Object.keys(o.extra).length > 0 && (
-                    <span className="text-label-sm text-on-surface-variant">kèm {Object.entries(o.extra).map(([k, v]) => `${k}=${v}`).join(', ')}</span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-x-md gap-y-xs">
+                    <label className="inline-flex items-center gap-xs text-label-sm text-on-surface-variant cursor-pointer">
+                      <input type="checkbox" checked={o.dropship} disabled={form.dropship} onChange={e => setOverride(i, { dropship: e.target.checked })} aria-label={`Ghi đè ${i + 1}: dropship`} />
+                      <Icon name="local_shipping" className="text-[16px]" />Dropship — biến thể này mua sẵn, không cần design
+                    </label>
+                    {Object.keys(o.extra).length > 0 && (
+                      <span className="text-label-sm text-on-surface-variant">kèm {Object.entries(o.extra).map(([k, v]) => `${k}=${v}`).join(', ')}</span>
+                    )}
+                  </div>
                 </div>
               ))}
               {canEdit && (
-                <button type="button" className={`${btn} self-start`} onClick={() => set('overrides', [...form.overrides, { option: '', value: '', extra: {}, supplierProductId: '' }])}>
+                <button type="button" className={`${btn} self-start`} onClick={() => set('overrides', [...form.overrides, { option: '', value: '', extra: {}, supplierProductId: '', dropship: false }])}>
                   <Icon name="add" className="text-[16px]" />Thêm ghi đè
                 </button>
               )}

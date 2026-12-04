@@ -30,6 +30,8 @@ export type VariantManualMappingData = {
 export type ProductProfileOverride = {
   combo: Record<string, string>
   supplierProductId: string
+  /** The variants this override maps are bought ready-made (Long Robe at NAZA) while the product's others are printed. */
+  dropship?: true
 }
 
 export type ProductProfileResolveData = {
@@ -220,13 +222,13 @@ export function parseProfileOverrides(json: string | null | undefined): ProductP
   const out: ProductProfileOverride[] = []
   for (const item of parsed) {
     if (!item || typeof item !== 'object') continue
-    const { combo, supplierProductId } = item as { combo?: unknown; supplierProductId?: unknown }
+    const { combo, supplierProductId, dropship } = item as { combo?: unknown; supplierProductId?: unknown; dropship?: unknown }
     if (typeof supplierProductId !== 'string' || !supplierProductId) continue
     if (!combo || typeof combo !== 'object' || Array.isArray(combo)) continue
     const entries = Object.entries(combo as Record<string, unknown>)
     // An empty combo would match every line, so it is dropped rather than pinning the whole product.
     if (entries.length === 0 || entries.some(([, v]) => typeof v !== 'string')) continue
-    out.push({ combo: Object.fromEntries(entries) as Record<string, string>, supplierProductId })
+    out.push({ combo: Object.fromEntries(entries) as Record<string, string>, supplierProductId, ...(dropship === true ? { dropship: true as const } : {}) })
   }
   return out
 }

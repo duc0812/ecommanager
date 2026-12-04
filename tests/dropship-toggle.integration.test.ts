@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { saveProfile } from '@/lib/repos/product-profiles'
 import { toRouteKey } from '@/lib/product-profiles'
 import { DROPSHIP_TASK_MESSAGE, syncDesignTasks } from '@/lib/design-tasks'
-import { DROPSHIP_OFF_MESSAGE, listDropshipLines } from '@/lib/dropship'
+import { DROPSHIP_OFF_MESSAGE, isDropshipLine, listDropshipLines, type DropshipRule } from '@/lib/dropship'
 
 const SHOP = 'dropship-toggle.myshopify.com'
 const SUP = 'sup_dropship_toggle'
@@ -79,5 +79,71 @@ describe('dropship toggle on a product', () => {
     await saveProfile(toRouteKey(storeId, ROBE), { dropship: false })
     expect((await taskOf(OPEN)).status).toBe('CANCELLED')
     expect((await taskOf(UNMAPPED)).status).toBe('NEW')
+  })
+})
+
+describe('dropship on some variants only: Long Robe bought at NAZA, Classic Robe printed', () => {
+  const PRODUCT = 'gid://shopify/Product/777002'
+  const LONG = 'gid://test/Order/dsv-long'
+  const CLASSIC = 'gid://test/Order/dsv-classic'
+  const variantOrder = (id: string, number: string, robeType: string) => prisma.order.create({ data: {
+    id, projectId: 'proj_dst', storeId, shopifyOrderNumber: number, financialStatus: 'PAID', currency: 'USD', grossAmount: 1, expectedPayout: 1,
+    totalFees: 0, refundedAmount: 0, placedAt: new Date('2026-12-02'), pipelineStatus: 'PENDING_DESIGN', orderType: 'NON_CUSTOM', shippingCountry: 'US',
+    lines: { create: [{ shopifyLineId: 'v1', sku: 'RM-ROBE', productTitle: 'Christmas Grump Hooded Robe', variantTitle: robeType, qty: 1, linePosition: 1, unitPrice: 1,
+      resolvedSupplierId: SUP, resolvedSupplierSku: 'ROBE-1', shopifyProductId: PRODUCT, variantOptions: JSON.stringify({ 'Robe Type': robeType }) }] },
+  } })
+  let sp = ''
+  const profile = (longDropship: boolean) => ({ overrides: [
+    { combo: { 'Robe Type': 'Long Robe (No Heating)' }, supplierProductId: sp, ...(longDropship ? { dropship: true } : {}) },
+    { combo: { 'Robe Type': 'Classic Robe' }, supplierProductId: sp },
+  ] })
+  const lineOf = (orderId: string) => prisma.orderLine.findFirstOrThrow({ where: { orderId } })
+
+  beforeAll(async () => {
+    sp = (await prisma.supplierProduct.findFirstOrThrow({ where: { supplierId: SUP, sku: 'ROBE-1' } })).id
+    await variantOrder(LONG, '#DSV1', 'Long Robe (No Heating)')
+    await variantOrder(CLASSIC, '#DSV2', 'Classic Robe')
+    for (const id of [LONG, CLASSIC]) await syncDesignTasks(id)
+  })
+
+  it('flags only the lines the dropship override maps, and cancels only their tasks', async () => {
+    const r = await saveProfile(toRouteKey(storeId, PRODUCT), profile(true))
+    expect(r.profile.overrides).toEqual(profile(true).overrides)
+    expect(r.dropship?.lines).toBe(1)
+    expect((await lineOf(LONG)).dropship).toBe(true)
+    expect((await lineOf(CLASSIC)).dropship).toBe(false)
+    const long = await taskOf(LONG)
+    expect(long.status).toBe('CANCELLED')
+    expect(long.events.map(e => e.message)).toContain(DROPSHIP_TASK_MESSAGE)
+    expect((await taskOf(CLASSIC)).status).toBe('NEW')
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: LONG } })).pipelineStatus).toBe('READY_TO_PRODUCTION')
+  })
+
+  it('saving the same profile again changes nothing', async () => {
+    expect((await saveProfile(toRouteKey(storeId, PRODUCT), profile(true))).dropship).toBeNull()
+  })
+
+  it('taking the mark off the override gives the unsent line its task back', async () => {
+    const r = await saveProfile(toRouteKey(storeId, PRODUCT), profile(false))
+    expect(r.dropship).toEqual({ lines: 1, tasks: 1 })
+    expect((await lineOf(LONG)).dropship).toBe(false)
+    const long = await taskOf(LONG)
+    expect(long.status).toBe('NEW')
+    expect(long.events.map(e => e.message)).toContain(DROPSHIP_OFF_MESSAGE)
+  })
+
+  it('refuses a dropship mark that is not true/false', async () => {
+    await expect(saveProfile(toRouteKey(storeId, PRODUCT), { overrides: [{ combo: { 'Robe Type': 'Classic Robe' }, supplierProductId: sp, dropship: 'yes' }] })).rejects.toThrow(/dropship/)
+  })
+
+  it('the override that maps the line decides, Ship to included', () => {
+    const rule: DropshipRule = { product: false, overrides: [
+      { combo: { 'Robe Type': 'Long Robe (Electric Heated)', 'Ship to': 'US' }, supplierProductId: 'a', dropship: true as const },
+      { combo: { 'Robe Type': 'Long Robe (Electric Heated)' }, supplierProductId: 'b' },
+    ] }
+    expect(isDropshipLine(rule, { 'Robe Type': 'Long Robe (Electric Heated)' }, 'US')).toBe(true)
+    expect(isDropshipLine(rule, { 'Robe Type': 'Long Robe (Electric Heated)' }, 'CA')).toBe(false)
+    expect(isDropshipLine({ product: true, overrides: [] }, {}, null)).toBe(true)
+    expect(isDropshipLine(null, { 'Robe Type': 'Classic Robe' }, 'US')).toBe(false)
   })
 })

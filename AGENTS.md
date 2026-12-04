@@ -1,6 +1,7 @@
 # Codex Repository Instructions
 
 Read `CLAUDE.md`, `SPEC.md`, `PLAN.md`, and `NOTES.md` before changing code. For fulfillment or supplier work, also read the active fulfillment specification referenced by `CLAUDE.md`.
+NAZA orders go to NAZA's sheet through the tool's sheet channel only (Duyệt sản xuất › NAZA › Ghi sheet); never type rows into that sheet by hand (NOTES.md "NAZA: sheet channel…").
 
 ## VPS safety
 

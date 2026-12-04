@@ -120,8 +120,9 @@ function validateOverrides(v: unknown): ProductProfileOverride[] | undefined {
   if (!Array.isArray(v)) throw new ValidationError('overrides phải là danh sách')
   return v.map((item, i) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new ValidationError(`overrides[${i}] không hợp lệ`)
-    const { combo, supplierProductId } = item as Record<string, unknown>
+    const { combo, supplierProductId, dropship } = item as Record<string, unknown>
     if (typeof supplierProductId !== 'string' || !supplierProductId.trim()) throw new ValidationError(`overrides[${i}].supplierProductId bắt buộc`)
+    if (dropship !== undefined && typeof dropship !== 'boolean') throw new ValidationError(`overrides[${i}].dropship phải là true/false`)
     if (!combo || typeof combo !== 'object' || Array.isArray(combo)) throw new ValidationError(`overrides[${i}].combo phải là object`)
     const entries = Object.entries(combo as Record<string, unknown>)
     if (entries.length === 0) throw new ValidationError(`overrides[${i}].combo không được rỗng`)
@@ -130,7 +131,7 @@ function validateOverrides(v: unknown): ProductProfileOverride[] | undefined {
       if (!k.trim() || typeof val !== 'string' || !val.trim()) throw new ValidationError(`overrides[${i}].combo chỉ nhận cặp option → giá trị`)
       clean[k.trim()] = val.trim()
     }
-    return { combo: clean, supplierProductId: supplierProductId.trim() }
+    return { combo: clean, supplierProductId: supplierProductId.trim(), ...(dropship === true ? { dropship: true as const } : {}) }
   })
 }
 
@@ -199,13 +200,14 @@ export async function saveProfile(key: string, input: SaveProfileInput) {
     notes: notesIn !== undefined ? notesIn : (existing?.notes ?? null),
     dropship: dropshipIn ?? existing?.dropship ?? false,
   }
-  const dropshipChanged = data.dropship !== (existing?.dropship ?? false)
+  const dropshipCombos = (list: ProductProfileOverride[]) => JSON.stringify(list.filter(o => o.dropship).map(o => o.combo))
+  const dropshipChanged = data.dropship !== (existing?.dropship ?? false) || dropshipCombos(overrides) !== dropshipCombos(parseProfileOverrides(existing?.overrides))
   const profile = await prisma.productProfile.upsert({
     where: { storeId_shopifyProductId: { storeId, shopifyProductId } },
     create: { storeId, shopifyProductId, ...data },
     update: data,
   })
-  const dropship = dropshipChanged ? await applyDropship(storeId, shopifyProductId, data.dropship) : null
+  const dropship = dropshipChanged ? await applyDropship(storeId, shopifyProductId) : null
   const reevaluation = supplierChanged || dropshipChanged
     ? await reevaluateProduct(storeId, shopifyProductId)
     : { ordersUpdated: 0, tasksTouched: 0, errors: [] }

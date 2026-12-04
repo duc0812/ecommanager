@@ -21,7 +21,7 @@
     { "header": "NOTE", "source": "line.designNote" },
     { "header": "Quantity", "source": "line.qty" },
     { "header": "ProductLink", "source": "line.mockupLink" },
-    { "header": "SKU", "source": "line.supplierSku" },
+    { "header": "SKU", "source": "line.supplierApiSku|line.supplierSku" },
     { "header": "ảnh mockup", "source": "line.mockupLink" },
     { "header": "Design", "source": "line.designDriveLink" }
   ]

@@ -13,6 +13,8 @@ export type OrderLineForCsv = {
   sku: string | null
   supplierSku: string | null
   supplierBaseSku?: string | null
+  /** The supplier's own code for the item (SupplierProduct.apiSku): NAZA's "yifu-shengdan0daidian" where our SKU is a label. */
+  supplierApiSku?: string | null
   qty: number
   productTitle: string
   variantTitle: string | null

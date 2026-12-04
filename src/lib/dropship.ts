@@ -1,11 +1,40 @@
 import { prisma } from '@/lib/db'
 import { DROPSHIP_TASK_MESSAGE, dueForNewTask, syncDesignTasksCounted } from '@/lib/design-tasks'
 import { isOrderClosed } from '@/lib/line-export'
+import { matchesProfileCombo, parseProfileOverrides, type ProductProfileOverride } from '@/lib/product-mapping'
 
 /** Shopify product ids the store sells as dropship (bought ready-made: no print file, only a supplier mapping). */
 export async function dropshipProductIds(storeId: string): Promise<Set<string>> {
   const rows = await prisma.productProfile.findMany({ where: { storeId, dropship: true }, select: { shopifyProductId: true } })
   return new Set(rows.map(r => r.shopifyProductId))
+}
+
+/** A product is dropship as a whole, or only in the variants its dropship overrides map (Long Robe bought at NAZA, Classic Robe printed). */
+export type DropshipRule = { product: boolean; overrides: ProductProfileOverride[] }
+
+export async function dropshipRules(storeId: string): Promise<Map<string, DropshipRule>> {
+  const rows = await prisma.productProfile.findMany({
+    where: { storeId, OR: [{ dropship: true }, { overrides: { contains: '"dropship":true' } }] },
+    select: { shopifyProductId: true, dropship: true, overrides: true },
+  })
+  return new Map(rows.map(r => [r.shopifyProductId, { product: r.dropship, overrides: parseProfileOverrides(r.overrides) }]))
+}
+
+/** The override that maps the line decides, as in the resolver: the first whose combo matches. */
+export function isDropshipLine(rule: DropshipRule | null | undefined, variantOptions: Record<string, string>, shipTo?: string | null): boolean {
+  if (!rule) return false
+  if (rule.product) return true
+  return rule.overrides.find(o => matchesProfileCombo(o.combo, variantOptions, shipTo))?.dropship === true
+}
+
+function optionsOf(json: string | null | undefined): Record<string, string> {
+  if (!json) return {}
+  try {
+    const parsed = JSON.parse(json)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
 }
 
 export const DROPSHIP_PUSH_REFUSAL = 'Dropship — gửi bằng CSV hoặc Bondre'
@@ -14,39 +43,50 @@ export const DROPSHIP_OFF_MESSAGE = 'Bỏ dropship — mở lại task design'
 const OPEN_TASK = { notIn: ['DONE', 'CANCELLED'] }
 
 /**
- * Copies the product's flag onto every line of it. Turning it on cancels the open design tasks of those lines (closed
- * orders too, so a robe fulfilled outside the tool stops showing as "shipped without a file"); turning it off reopens,
- * on open orders only, the tasks that the flag had cancelled.
+ * Sets every line of the product to what its profile now says (the product flag, or the dropship override that maps the
+ * line). A line turned on gets its open design task cancelled (closed orders too, so a robe fulfilled outside the tool stops
+ * showing as "shipped without a file"); a line turned off gets back, on open orders only, the task that the flag had cancelled.
  */
-export async function applyDropship(storeId: string, shopifyProductId: string, on: boolean): Promise<{ lines: number; tasks: number }> {
-  const where = { shopifyProductId, order: { storeId } }
-  const { count } = await prisma.orderLine.updateMany({ where: { ...where, dropship: !on }, data: { dropship: on } })
+export async function applyDropship(storeId: string, shopifyProductId: string): Promise<{ lines: number; tasks: number }> {
+  const profile = await prisma.productProfile.findUnique({ where: { storeId_shopifyProductId: { storeId, shopifyProductId } }, select: { dropship: true, overrides: true } })
+  const rule: DropshipRule | null = profile ? { product: profile.dropship, overrides: parseProfileOverrides(profile.overrides) } : null
   const lines = await prisma.orderLine.findMany({
-    where,
-    select: { orderId: true, shopifyLineId: true, exportedAt: true, order: { select: { pipelineStatus: true, financialStatus: true, fulfillmentStatus: true } } },
+    where: { shopifyProductId, order: { storeId } },
+    select: {
+      id: true, orderId: true, shopifyLineId: true, exportedAt: true, dropship: true, variantOptions: true,
+      order: { select: { pipelineStatus: true, financialStatus: true, fulfillmentStatus: true, shippingCountry: true } },
+    },
   })
-  if (lines.length === 0) return { lines: count, tasks: 0 }
-  const lineIds = new Set(lines.map(l => `${l.orderId}\u0000${l.shopifyLineId}`))
-  const orderIds = Array.from(new Set(lines.map(l => l.orderId)))
-  if (on) {
+  const turnOn = lines.filter(l => !l.dropship && isDropshipLine(rule, optionsOf(l.variantOptions), l.order.shippingCountry))
+  const turnOff = lines.filter(l => l.dropship && !isDropshipLine(rule, optionsOf(l.variantOptions), l.order.shippingCountry))
+  if (turnOn.length) await prisma.orderLine.updateMany({ where: { id: { in: turnOn.map(l => l.id) } }, data: { dropship: true } })
+  if (turnOff.length) await prisma.orderLine.updateMany({ where: { id: { in: turnOff.map(l => l.id) } }, data: { dropship: false } })
+  const keyOf = (l: { orderId: string; shopifyLineId: string }) => `${l.orderId}\u0000${l.shopifyLineId}`
+  let tasks = 0
+
+  if (turnOn.length) {
+    const onIds = new Set(turnOn.map(keyOf))
+    const orderIds = Array.from(new Set(turnOn.map(l => l.orderId)))
     const open = await prisma.designTask.findMany({ where: { orderId: { in: orderIds }, status: OPEN_TASK }, select: { orderId: true, shopifyLineId: true } })
-    const touched = Array.from(new Set(open.filter(t => lineIds.has(`${t.orderId}\u0000${t.shopifyLineId}`)).map(t => t.orderId)))
-    const { tasksTouched } = await syncDesignTasksCounted(touched)
-    return { lines: count, tasks: tasksTouched }
+    const touched = Array.from(new Set(open.filter(t => onIds.has(keyOf(t))).map(t => t.orderId)))
+    tasks += (await syncDesignTasksCounted(touched)).tasksTouched
   }
+
   // A line already sent was bought as it is: it gets no design task back.
-  const unsent = lines.filter(l => !l.exportedAt && !isOrderClosed(l.order))
-  const unsentIds = new Set(unsent.map(l => `${l.orderId}\u0000${l.shopifyLineId}`))
-  const openOrders = new Set(unsent.map(l => l.orderId))
-  const cancelled = await prisma.designTask.findMany({
-    where: { orderId: { in: Array.from(openOrders) }, status: 'CANCELLED', events: { some: { message: DROPSHIP_TASK_MESSAGE } } },
-    select: { id: true, orderId: true, shopifyLineId: true, slaHours: true },
-  })
-  const reopen = cancelled.filter(t => unsentIds.has(`${t.orderId}\u0000${t.shopifyLineId}`))
-  for (const t of reopen) {
-    await prisma.designTask.update({ where: { id: t.id }, data: { status: 'NEW', dueAt: dueForNewTask(new Date(), t.slaHours), events: { create: { type: 'SYSTEM', message: DROPSHIP_OFF_MESSAGE } } } })
+  const unsent = turnOff.filter(l => !l.exportedAt && !isOrderClosed(l.order))
+  if (unsent.length) {
+    const unsentIds = new Set(unsent.map(keyOf))
+    const cancelled = await prisma.designTask.findMany({
+      where: { orderId: { in: Array.from(new Set(unsent.map(l => l.orderId))) }, status: 'CANCELLED', events: { some: { message: DROPSHIP_TASK_MESSAGE } } },
+      select: { id: true, orderId: true, shopifyLineId: true, slaHours: true },
+    })
+    const reopen = cancelled.filter(t => unsentIds.has(keyOf(t)))
+    for (const t of reopen) {
+      await prisma.designTask.update({ where: { id: t.id }, data: { status: 'NEW', dueAt: dueForNewTask(new Date(), t.slaHours), events: { create: { type: 'SYSTEM', message: DROPSHIP_OFF_MESSAGE } } } })
+    }
+    tasks += reopen.length
   }
-  return { lines: count, tasks: reopen.length }
+  return { lines: turnOn.length + turnOff.length, tasks }
 }
 
 export type DropshipRow = {

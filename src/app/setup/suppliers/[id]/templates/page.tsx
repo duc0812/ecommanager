@@ -25,6 +25,7 @@ const SOURCE_OPTIONS = [
   { value: 'line.lineKey', label: 'Line - Key' },
   { value: 'line.sku', label: 'Line — Shopify SKU' },
   { value: 'line.supplierSku', label: 'Line — Supplier SKU' },
+  { value: 'line.supplierApiSku', label: 'Line — Supplier own code (API SKU)' },
   { value: 'line.qty', label: 'Line — Quantity' },
   { value: 'line.previewCdnUrl', label: 'Line - Mockup Preview CDN' },
   { value: 'line.designDriveLink', label: 'Line - Design Drive Link' },

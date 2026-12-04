@@ -1,4 +1,4 @@
-export type ProfileOverride = { combo: Record<string, string>; supplierProductId: string }
+export type ProfileOverride = { combo: Record<string, string>; supplierProductId: string; dropship?: boolean }
 
 export type SavedProfile = {
   id: string; title: string; imageUrl: string | null; supplierProductId: string | null; overrides: ProfileOverride[]
@@ -33,4 +33,4 @@ export type SaveResponse = {
   dropship: { lines: number; tasks: number } | null
 }
 
-export type OverrideRow = { option: string; value: string; extra: Record<string, string>; supplierProductId: string }
+export type OverrideRow = { option: string; value: string; extra: Record<string, string>; supplierProductId: string; dropship: boolean }

@@ -754,6 +754,17 @@ describe('NAZA: one ORDER tab, key column OrderNo, a TOTAL row after each batch'
     expect((await line(o.id)).exportedToSupplierId).toBe(SUP)
   })
 
+  it('writes the supplier’s own code (API SKU) in SKU when the product row has one', async () => {
+    await prisma.supplierProduct.updateMany({ where: { supplierId: SUP, sku: 'JM-HOODIE' }, data: { apiSku: 'yifu-shengdan0daidian' } })
+    try {
+      const o = await makeOrder()
+      expect((await push([o.id])).results[0].status).toBe('WRITTEN')
+      expect(cell(writes[0].rows[0], 'SKU')).toBe('yifu-shengdan0daidian')
+    } finally {
+      await prisma.supplierProduct.updateMany({ where: { supplierId: SUP, sku: 'JM-HOODIE' }, data: { apiSku: null } })
+    }
+  })
+
   it('an order staff already put in under its bare number is marked sent, not written again', async () => {
     const o = await makeOrder()
     tabs.ORDER.splice(2, 0, ['17/11/2026', o.number, 'USPS', 'Delivered', '9219790358939201235856'])
