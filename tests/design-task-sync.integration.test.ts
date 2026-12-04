@@ -125,7 +125,7 @@ describe('runDesignTaskSync scope', () => {
     expect(kept?.events.some(e => e.type === 'SYSTEM' && e.message.includes('chưa có file'))).toBe(true)
   })
 
-  it('a second sync leaves a kept task and its log alone, and a line with a file is still cancelled', async () => {
+  it('a second sync leaves a kept task and its log alone, and a sent line with a file is still cancelled', async () => {
     const noFile = await order({ status: 'FULFILLED', placedAt: '2025-02-02' })
     await prisma.designTask.create({ data: { orderId: noFile.id, shopifyLineId: 'l1', taskKey: noFile.key, status: 'NEW' } })
     await runDesignTaskSync()
@@ -135,7 +135,8 @@ describe('runDesignTaskSync scope', () => {
     expect(kept?.events.filter(e => e.message.includes('chưa có file'))).toHaveLength(1)
 
     const withLink = await order({ status: 'FULFILLED', placedAt: '2025-02-03' })
-    await prisma.orderLine.updateMany({ where: { orderId: withLink.id }, data: { designDriveLink: 'https://drive.google.com/file/d/x/view' } })
+    // Since 11/20/2026 (UNSENT_KEPT) a fulfilled order cancels only a line a supplier got: this one carries its export mark.
+    await prisma.orderLine.updateMany({ where: { orderId: withLink.id }, data: { designDriveLink: 'https://drive.google.com/file/d/x/view', exportedAt: new Date('2025-02-04'), exportedToSupplierId: SUP } })
     await prisma.designTask.create({ data: { orderId: withLink.id, shopifyLineId: 'l1', taskKey: withLink.key, status: 'NEW' } })
     await runDesignTaskSync()
     const closed = await taskOf(withLink.id)
