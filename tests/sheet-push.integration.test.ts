@@ -5,11 +5,11 @@ import { prisma } from '@/lib/db'
 import { AUTH_COOKIE, signToken } from '@/lib/auth'
 import { DEFAULT_ROLE_PERMISSIONS } from '@/lib/roles'
 import { GOOGLE_KEYS } from '@/lib/google-oauth'
-import { SHEET_CHANNELS_KEY, sheetDate, sheetProduct, variantColor, type SheetChannel } from '@/lib/sheet-channel'
+import { SHEET_CHANNELS_KEY, sheetDate, sheetProduct, tabNameFor, variantColor, type SheetChannel } from '@/lib/sheet-channel'
 import { CSV_OPEN_KEY, setCsvLocked } from '@/lib/csv-lock'
 import { handoffOrderCsv, handoffStateFor, listHandoffHub } from '@/lib/supplier-handoff'
 import { previewSheetPush, pushToSheet } from '@/lib/repos/sheet-push'
-import { editLineProduction } from '@/lib/repos/line-production'
+import { editLineProduction, productionEditView } from '@/lib/repos/line-production'
 import { listSupplierFixes, markSupplierTold, reopenLineForFix, transitionTask } from '@/lib/design-tasks'
 import { GET as getExport, POST as postExport } from '@/app/api/fulfillment/export/route'
 import { GET as getSheet, POST as postSheet } from '@/app/api/design-studio/handoff/sheet/route'
@@ -957,5 +957,124 @@ describe('a line still in design beside a finished one', () => {
     await prisma.orderLine.updateMany({ where: { orderId: o.id, shopifyLineId: o.openLineId }, data: { previewCdnUrl: null, imageUrl: null } })
     const r = await push([o.id])
     expect(r.results.map(x => x.status)).toEqual(['WRITTEN'])
+  })
+})
+
+describe('a size change on a line the sheet no longer holds', () => {
+  const SIZES = ['5XL', '6XL']
+  const actorOf = async () => {
+    const u = await prisma.appUser.findUniqueOrThrow({ where: { email: 'admin@sheet.test' } })
+    return { id: u.id, name: 'Admin', role: 'ADMIN', permissions: DEFAULT_ROLE_PERMISSIONS.ADMIN }
+  }
+  const product = (size: string) => prisma.supplierProduct.upsert({
+    where: { supplierId_sku: { supplierId: SUP, sku: `BJ-${size}` } }, update: {},
+    create: { supplierId: SUP, sku: `BJ-${size}`, baseSku: 'BJ', productName: 'Varsity', variant1Value: size, baseCost: size === '6XL' ? 30 : 28 },
+  })
+  /** A 6XL jacket, beside a sibling line when asked, written to the sheet and reopened for a fix. */
+  const sentJacket = async (opts: { sibling?: boolean; reopen?: boolean } = {}) => {
+    for (const s of SIZES) await product(s)
+    const o = await makeOrder()
+    const jacket = await line(o.id)
+    await prisma.orderLine.update({ where: { id: jacket.id }, data: { resolvedSupplierSku: 'BJ-6XL', variantTitle: 'Rav / Adult / 6XL', variantOptions: JSON.stringify({ House: 'Rav', Type: 'Adult', Size: '6XL' }) } })
+    if (opts.sibling) {
+      await prisma.orderLine.create({ data: {
+        orderId: o.id, shopifyLineId: `${jacket.shopifyLineId}-socks`, productTitle: 'Jeep Hoodie', variantTitle: 'Orange / L', qty: 1, linePosition: 2, unitPrice: 20, sku: 'TN1-HOODIE-L',
+        resolvedSupplierId: SUP, resolvedSupplierSku: 'JM-HOODIE', customized: false, shopifyProductType: 'AOP Product', previewCdnUrl: 'https://cdn.shopify.com/s/files/s.png', designDriveLink: 'https://drive.google.com/drive/folders/socks',
+      } })
+      await prisma.designTask.create({ data: { orderId: o.id, shopifyLineId: `${jacket.shopifyLineId}-socks`, taskKey: `${o.code}_2`, status: 'DONE' } })
+    }
+    expect((await push([o.id])).results.every(r => r.status === 'WRITTEN')).toBe(true)
+    if (opts.reopen !== false) await reopenLineForFix(jacket.id, await actorOf(), { reason: 'Khách yêu cầu sửa', note: 'khách nhận 5XL' })
+    return { ...o, lineId: jacket.id }
+  }
+  const dropRow = (key: string) => { tabs[TAB] = tabs[TAB].map(r => (r[1] === `#${key}` ? [] : r)) }
+  const to5XL = async (key: string) => editLineProduction(key, { supplierProductId: (await product('5XL')).id, reason: 'Xưởng hết 6XL, khách nhận 5XL', revision: null }, await actorOf())
+  const untouched = async (id: string) => {
+    expect(await line(id)).toMatchObject({ resolvedSupplierSku: 'BJ-6XL', exportedToSupplierId: SUP, productionOverrideJson: null })
+    expect(await prisma.supplierSheetWrite.count({ where: { orderId: id, status: 'WRITTEN' } })).toBeGreaterThan(0)
+  }
+
+  it('changes the size, drops the old send, and the next send writes the new size', async () => {
+    const o = await sentJacket()
+    dropRow(o.key)
+    expect((await productionEditView(o.key)).editable).toBe(true)
+    await to5XL(o.key)
+    expect(await line(o.id)).toMatchObject({ resolvedSupplierSku: 'BJ-5XL', variantTitle: 'Rav / Adult / 5XL', exportedAt: null, exportedToSupplierId: null })
+    expect(await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).toMatchObject({ pipelineStatus: 'PENDING_DESIGN', designReady: false, exportedAt: null, supplierHandoffAt: null, supplierHandoffMode: null })
+    expect((await prisma.supplierSheetWrite.findMany({ where: { orderId: o.id } })).map(w => w.status)).toEqual(['DECLINED'])
+    expect(await prisma.designTaskEvent.count({ where: { task: { taskKey: o.key }, message: { contains: 'không còn trong sheet' } } })).toBe(1)
+
+    await prisma.orderLine.updateMany({ where: { orderId: o.id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/five' } })
+    await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE' } })
+    await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
+    expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN' })])
+    expect(rowOf(writes[1].rows[0].map(c => c ?? ''), 'Size')).toBe('5XL')
+  })
+
+  it('refuses while the row is still in the sheet, and changes nothing', async () => {
+    const o = await sentJacket()
+    await expect(to5XL(o.key)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('còn nằm trong sheet') })
+    await untouched(o.id)
+  })
+
+  it('finds the row in another tab of the channel', async () => {
+    const o = await sentJacket()
+    dropRow(o.key)
+    const now = tabNameFor(channel.tabPattern, new Date())
+    tabs[now] = [HEADERS, ['12/1/2026', `#${o.key}`, o.code]]
+    gridRows[now] = 200
+    await expect(to5XL(o.key)).rejects.toMatchObject({ status: 409 })
+    await untouched(o.id)
+  })
+
+  it('keeps a sent sibling sent, and the order’s hand-off with it', async () => {
+    const o = await sentJacket({ sibling: true })
+    dropRow(o.key)
+    await to5XL(o.key)
+    const [jacket, socks] = await prisma.orderLine.findMany({ where: { orderId: o.id }, orderBy: { linePosition: 'asc' } })
+    expect(jacket).toMatchObject({ resolvedSupplierSku: 'BJ-5XL', exportedAt: null })
+    expect(socks.exportedToSupplierId).toBe(SUP)
+    expect(await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).toMatchObject({ pipelineStatus: 'PENDING_DESIGN', supplierHandoffMode: 'SHEET' })
+    expect((await prisma.supplierSheetWrite.findFirstOrThrow({ where: { orderId: o.id, lineKey: `${o.code}_2` } })).status).toBe('WRITTEN')
+    // A wrong pick can be corrected: the old hand-off no longer speaks for this line.
+    expect((await productionEditView(o.key)).editable).toBe(true)
+
+    await prisma.orderLine.update({ where: { id: jacket.id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/five' } })
+    await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE' } })
+    await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
+    expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN' })])
+  })
+
+  it('refuses a line with a parcel of its own', async () => {
+    const o = await sentJacket()
+    dropRow(o.key)
+    await prisma.shipment.create({ data: { orderId: o.id, projectId: PROJECT, lineKey: o.key, trackingNumber: 'UL1YP' } })
+    expect((await productionEditView(o.key)).editable).toBe(false)
+    await expect(to5XL(o.key)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('UL1YP') })
+    await untouched(o.id)
+  })
+
+  it('refuses an approved line: it has to be reopened first', async () => {
+    const o = await sentJacket({ reopen: false })
+    dropRow(o.key)
+    expect((await productionEditView(o.key)).editable).toBe(false)
+    await expect(to5XL(o.key)).rejects.toMatchObject({ status: 409 })
+    await untouched(o.id)
+  })
+
+  it('refuses when the sheet cannot be read', async () => {
+    const o = await sentJacket()
+    dropRow(o.key)
+    await setChannel({ enabled: false })
+    await expect(to5XL(o.key)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Chưa kiểm tra được sheet') })
+    await untouched(o.id)
+  })
+
+  it('refuses a line marked sent with no sheet row of its own', async () => {
+    const o = await sentJacket()
+    await prisma.supplierSheetWrite.deleteMany({ where: { orderId: o.id } })
+    dropRow(o.key)
+    expect((await productionEditView(o.key)).editable).toBe(false)
+    await expect(to5XL(o.key)).rejects.toMatchObject({ status: 409 })
   })
 })

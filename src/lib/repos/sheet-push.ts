@@ -51,10 +51,10 @@ async function openTab(channel: SheetChannel, at: Date) {
   return { tabName, tabs, headers, indexes, anchor }
 }
 
-async function existingKeys(channel: SheetChannel, tabs: string[], at: Date): Promise<SheetKeys> {
+async function existingKeys(channel: SheetChannel, tabs: string[], at: Date, alsoTabs: string[] = []): Promise<SheetKeys> {
   const keys: SheetKeys = { lines: new Set(), orders: new Set() }
   // A sheet with one tab for good names it every time round: read it once.
-  const names = new Set(Array.from({ length: TABS_BACK + 1 }, (_, back) => tabNameFor(channel.tabPattern, at, back)))
+  const names = new Set([...Array.from({ length: TABS_BACK + 1 }, (_, back) => tabNameFor(channel.tabPattern, at, back)), ...alsoTabs])
   for (const tab of Array.from(names)) {
     if (!tabs.includes(tab)) continue
     const rows = await readRange(channel.spreadsheetId, tab, '1:100000')
@@ -67,6 +67,20 @@ async function existingKeys(channel: SheetChannel, tabs: string[], at: Date): Pr
     collectKeys(rows.slice(1).map(r => ({ orderNumber: r[number] ?? '', vendor: vendor < 0 ? '' : r[vendor] ?? '' })), keys)
   }
   return keys
+}
+
+/**
+ * Does the supplier's sheet still hold this line? Reads the tabs a send would check and the ones the line was written to.
+ * Throws when that cannot be told (channel off, another spreadsheet, a tab gone): an unread sheet is not an empty one.
+ */
+export async function sheetHoldsLine(supplierId: string, lineKey: string, written: { spreadsheetId: string; tabName: string }[], at: Date = new Date()): Promise<boolean> {
+  const { supplier, channel } = await channelOf(supplierId)
+  if (written.some(w => w.spreadsheetId !== channel.spreadsheetId)) throw new SheetPushError(`Dòng được ghi vào một sheet khác với sheet ${supplier.name} đang dùng`, 'OTHER_SHEET')
+  const tabs = await listTabs(channel.spreadsheetId)
+  const writtenTabs = written.map(w => w.tabName)
+  const gone = writtenTabs.find(name => !tabs.includes(name))
+  if (gone) throw new SheetPushError(`Sheet không còn tab "${gone}" đã ghi dòng này`, 'NO_TAB')
+  return hasLine(await existingKeys(channel, tabs, at, writtenTabs), lineKey)
 }
 
 function warningMessage(warnings: HubWarning[], lineKey: string): string | null {
