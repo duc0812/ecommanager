@@ -5,11 +5,12 @@ import { safeHttpUrl } from '@/lib/design-studio'
 import { syncDesignTasksCounted } from '@/lib/design-tasks'
 import { parseProfileOverrides, type ProductProfileOverride } from '@/lib/product-mapping'
 import { recalculateMissingOrderLineCosts } from '@/lib/repos/order-costs'
+import { FROZEN_PIPELINE_STATUSES } from '@/lib/order-line-lock'
 import { fieldsFromLines, fromRouteKey, OBSERVED_LINE_LIMIT, observationSince, toRouteKey } from '@/lib/product-profiles'
 
 export class ValidationError extends Error {}
 
-export const FROZEN_PIPELINE_STATUSES = ['EXPORTED', 'FULFILLED', 'CANCELLED', 'REFUNDED']
+export { FROZEN_PIPELINE_STATUSES }
 const CLOSED_TASK_STATUSES = ['DONE', 'CANCELLED']
 
 type ProfileRow = NonNullable<Awaited<ReturnType<typeof prisma.productProfile.findUnique>>>

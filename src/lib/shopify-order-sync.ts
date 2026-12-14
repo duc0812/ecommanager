@@ -17,8 +17,7 @@ import { orderDesignState, type DesignLineState } from '@/lib/design-ready'
 import { syncDesignTasks } from '@/lib/design-tasks'
 import { dropshipRules, isDropshipLine } from '@/lib/dropship'
 import { fillCustomallFields } from '@/lib/customall-fields'
-import { isLineLocked, keepPurchasedVariant, lockedSupplierProductId, supplierSkuKey } from '@/lib/order-line-lock'
-import { FROZEN_PIPELINE_STATUSES } from '@/lib/repos/product-profiles'
+import { FROZEN_PIPELINE_STATUSES, isLineLocked, keepPurchasedVariant, lockedSupplierProductId, supplierSkuKey } from '@/lib/order-line-lock'
 
 type ResolvedSupplierProduct = SupplierInput & {
   sku: string

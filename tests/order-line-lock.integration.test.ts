@@ -4,6 +4,8 @@ import path from 'path'
 import { prisma } from '@/lib/db'
 import { saveStoreCredential } from '@/lib/store-connections'
 import { syncStoreOrders } from '@/lib/shopify-order-sync'
+import { recalculateMissingOrderLineCosts } from '@/lib/repos/order-costs'
+import { reevaluateProduct } from '@/lib/repos/product-profiles'
 
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'reminiso-order.json'), 'utf8'))
 const SHOP = 'linelock.myshopify.com'
@@ -120,5 +122,34 @@ describe('an order line already stored keeps what was bought', () => {
     const l = await line()
     expect(l).toMatchObject({ resolvedSupplierId: NEW, resolvedSupplierSku: 'CNCUP30', resolvedBaseCost: 14.5 })
     expect(JSON.parse(l.variantOptions!)).toEqual({ Size: '30oz' })
+  })
+})
+
+describe('saving a new mapping', () => {
+  it('moves an unsent line', async () => {
+    await route30('sp_lock_new')
+    await reevaluateProduct(storeId, PRODUCT)
+    expect(await line()).toMatchObject({ resolvedSupplierId: NEW, resolvedSupplierSku: 'CNCUP30', resolvedBaseCost: 14.5 })
+  })
+
+  it('leaves a line already sent alone while its order is still open', async () => {
+    await prisma.orderLine.updateMany({ where: { orderId: ORDER }, data: { exportedAt: new Date(), exportedToSupplierId: OLD } })
+    await route30('sp_lock_new')
+    await reevaluateProduct(storeId, PRODUCT)
+    expect(await line()).toMatchObject({ resolvedSupplierId: OLD, resolvedSupplierSku: 'C450-30OZ', resolvedBaseCost: 25.72 })
+  })
+
+  it.each(['EXPORTED', 'FULFILLED'])('a cost refresh of an order in %s stays on the supplier product it was sent as', async pipelineStatus => {
+    await prisma.order.update({ where: { id: ORDER }, data: { pipelineStatus } })
+    await route30('sp_lock_new')
+    await recalculateMissingOrderLineCosts({ orderIds: [ORDER], refreshExisting: true })
+    expect(await line()).toMatchObject({ resolvedSupplierId: OLD, resolvedSupplierSku: 'C450-30OZ', resolvedBaseCost: 25.72 })
+  })
+
+  it('a sent line whose supplier product left the catalogue keeps what is stored', async () => {
+    await prisma.orderLine.updateMany({ where: { orderId: ORDER }, data: { exportedAt: new Date(), resolvedSupplierSku: 'GONE', resolvedBaseCost: 9 } })
+    await route30('sp_lock_new')
+    await recalculateMissingOrderLineCosts({ orderIds: [ORDER], refreshExisting: true })
+    expect(await line()).toMatchObject({ resolvedSupplierId: OLD, resolvedSupplierSku: 'GONE', resolvedBaseCost: 9 })
   })
 })

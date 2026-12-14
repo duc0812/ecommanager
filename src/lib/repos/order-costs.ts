@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/db'
 import { productionOverride } from '@/lib/production-override'
+import { FROZEN_PIPELINE_STATUSES, isLineLocked, lockedSupplierProductId, supplierSkuKey } from '@/lib/order-line-lock'
 import { autoDetectStatus, isValidPipelineStatus, type PipelineStatus } from '@/lib/pipeline-status'
 import { profileKey, resolveByProductBase, supplierParentKey, swapToSizeSibling } from '@/lib/product-mapping'
 import { loadProductBasesForResolver, loadLegacyTypesForResolver, loadProductProfilesForResolver, loadTypeAliasesForResolver, loadVariantManualMappingsForResolver } from '@/lib/repos/mapping'
@@ -34,6 +35,10 @@ export type ResolvableLine = {
 
 /** The supplier product today's mapping picks for a line: product base / manual mapping / product profile, then the size sibling. */
 export async function loadLineResolver(): Promise<(line: ResolvableLine) => SupplierProductWithSupplier | null> {
+  return (await loadResolver()).resolveLine
+}
+
+async function loadResolver() {
   const [productBases, manualMappings, productProfiles, supplierProducts, typeAliases, legacyTypes] = await Promise.all([
     loadProductBasesForResolver(),
     loadVariantManualMappingsForResolver(),
@@ -49,7 +54,7 @@ export async function loadLineResolver(): Promise<(line: ResolvableLine) => Supp
     const key = supplierParentKey(p)
     supplierProductsByParent.set(key, [...(supplierProductsByParent.get(key) ?? []), p])
   }
-  return line => {
+  const resolveLine = (line: ResolvableLine): SupplierProductWithSupplier | null => {
     const edit = productionOverride(line.productionOverrideJson)
     if (edit) return rawSupplierProductById.get(edit.supplierProductId) ?? null
     const selectedOptions = parseVariantOptions(line.variantOptions)
@@ -73,6 +78,7 @@ export async function loadLineResolver(): Promise<(line: ResolvableLine) => Supp
     )
     return supplierProductId ? rawSupplierProductById.get(supplierProductId) ?? null : null
   }
+  return { resolveLine, rawSupplierProductById, idBySku: new Map(activeSupplierProducts.map(p => [supplierSkuKey(p.supplierId, p.sku), p.id])) }
 }
 
 export async function recalculateMissingOrderLineCosts(filter: {
@@ -95,8 +101,8 @@ export async function recalculateMissingOrderLineCosts(filter: {
     ...(filter.orderIds ? { id: { in: filter.orderIds } } : {}),
     ...(filter.storeIds ? { storeId: { in: filter.storeIds } } : {}),
   }
-  const [resolveLine, lines] = await Promise.all([
-    loadLineResolver(),
+  const [{ resolveLine, rawSupplierProductById, idBySku }, lines] = await Promise.all([
+    loadResolver(),
     prisma.orderLine.findMany({
       where: {
         ...(!filter.refreshExisting ? { resolvedBaseCost: null } : {}),
@@ -104,7 +110,7 @@ export async function recalculateMissingOrderLineCosts(filter: {
         order: Object.keys(orderScope).length > 0 ? orderScope : undefined,
       },
       include: {
-        order: { select: { id: true, shippingZone: true, storeId: true, shippingCountry: true } },
+        order: { select: { id: true, shippingZone: true, storeId: true, shippingCountry: true, pipelineStatus: true } },
       },
     }),
   ])
@@ -117,7 +123,9 @@ export async function recalculateMissingOrderLineCosts(filter: {
 
   for (const line of lines) {
     if (isNonProductLine(line)) continue
-    const supplierProduct = resolveLine(line)
+    const sent = line.resolvedSupplierId != null && !productionOverride(line.productionOverrideJson) && isLineLocked(line, FROZEN_PIPELINE_STATUSES.includes(line.order.pipelineStatus))
+    const supplierProduct = sent ? rawSupplierProductById.get(lockedSupplierProductId(line, idBySku) ?? '') ?? null : resolveLine(line)
+    if (!supplierProduct && sent) continue
     if (!supplierProduct) {
       if (filter.refreshExisting && !(filter.preserveUnchangedSnapshot && !line.resolvedSupplierId)) {
         const changed = await prisma.orderLine.updateMany({

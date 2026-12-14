@@ -6,6 +6,8 @@ export type StoredLine = {
 }
 type IncomingLine = { variantId: string | null; selectedOptions: Record<string, string> }
 
+export const FROZEN_PIPELINE_STATUSES = ['EXPORTED', 'FULFILLED', 'CANCELLED', 'REFUNDED']
+
 export const supplierSkuKey = (supplierId: string, sku: string) => `${supplierId}|${sku}`
 
 /** Sent to a factory, or in an order that is exported or closed: what was bought and who makes it no longer change. */
