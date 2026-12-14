@@ -17,6 +17,8 @@ import { orderDesignState, type DesignLineState } from '@/lib/design-ready'
 import { syncDesignTasks } from '@/lib/design-tasks'
 import { dropshipRules, isDropshipLine } from '@/lib/dropship'
 import { fillCustomallFields } from '@/lib/customall-fields'
+import { isLineLocked, keepPurchasedVariant, lockedSupplierProductId, supplierSkuKey } from '@/lib/order-line-lock'
+import { FROZEN_PIPELINE_STATUSES } from '@/lib/repos/product-profiles'
 
 type ResolvedSupplierProduct = SupplierInput & {
   sku: string
@@ -124,6 +126,7 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
     }]),
   )
   const rawSupplierProductById = new Map(supplierProducts.map(p => [p.id, p]))
+  const supplierProductIdBySku = new Map(supplierProducts.filter(p => p.supplier.isActive).map(p => [supplierSkuKey(p.supplierId, p.sku), p.id]))
   const supplierNameById = new Map(supplierProducts.map(p => [p.supplierId, p.supplier.name]))
   const supplierProductsByParent = new Map<string, typeof supplierProducts>()
   for (const p of supplierProducts.filter(p => p.supplier.isActive)) {
@@ -183,8 +186,15 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
       const grossExcludingMarketplaceTax = o.grossAmount - o.taxMarketplaceCollected
       const storedLines = await prisma.orderLine.findMany({
         where: { orderId: o.id },
-        select: { shopifyLineId: true, designDriveLink: true, shopifyProductType: true, productionOverrideJson: true },
+        select: {
+          shopifyLineId: true, designDriveLink: true, shopifyProductType: true, productionOverrideJson: true,
+          variantOptions: true, shopifyVariantId: true, resolvedSupplierId: true, resolvedSupplierSku: true, exportedAt: true,
+          order: { select: { pipelineStatus: true } },
+        },
       })
+      const stored = new Map(storedLines.map(l => [l.shopifyLineId, l]))
+      const orderFrozen = FROZEN_PIPELINE_STATUSES.includes(storedLines[0]?.order.pipelineStatus ?? '')
+      for (const l of o.lines) keepPurchasedVariant(l, stored.get(l.id), isLineLocked(stored.get(l.id), orderFrozen))
       // A line whose product was deleted in Shopify comes back with no product type. The type last stored still says what the
       // line is, so a fee line stays a fee line (and the tasks keep their keys); a new non-null type still replaces it.
       const storedType = new Map(storedLines.map(l => [l.shopifyLineId, l.shopifyProductType]))
@@ -205,6 +215,9 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
           if (isNonProductLine({ sku: l.sku, productTitle: l.title, shopifyProductType: l.productType })) {
             return { supplierProductId: null, resolvedVia: 'unresolved' as const }
           }
+          const before = stored.get(l.id)
+          const sentAs = isLineLocked(before, orderFrozen) ? lockedSupplierProductId(before, supplierProductIdBySku) : null
+          if (sentAs) return { supplierProductId: sentAs, resolvedVia: 'variant_manual' as const }
           const result = resolveByProductBase(
             l.variantId,
             l.productType,
