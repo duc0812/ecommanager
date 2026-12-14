@@ -4,7 +4,7 @@ import { autoDetectStatus, isValidPipelineStatus, type PipelineStatus } from '@/
 import { profileKey, resolveByProductBase, supplierParentKey, swapToSizeSibling } from '@/lib/product-mapping'
 import { loadProductBasesForResolver, loadLegacyTypesForResolver, loadProductProfilesForResolver, loadTypeAliasesForResolver, loadVariantManualMappingsForResolver } from '@/lib/repos/mapping'
 import { hasUnresolvedProductLine, isNonProductLine, needsDesign, productLinesOnly } from '@/lib/order-lines'
-import { designReadyHolds } from '@/lib/design-library'
+import { designReadyHolds } from '@/lib/design-ready'
 
 // A line counts as mapped here once it has a supplier and the cost refresh has priced it.
 const isSupplierAndCostResolved = (l: { resolvedSupplierId: string | null; resolvedBaseCost: number | null }) => !!l.resolvedSupplierId && l.resolvedBaseCost != null

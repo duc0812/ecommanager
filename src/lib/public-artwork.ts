@@ -75,10 +75,10 @@ export async function ensurePublicToken(artworkId: string): Promise<string> {
   return again.publicToken
 }
 
-/** A line is cleared for production once its design link is set and, when a design task exists, that task is DONE. A dropship line has no design to approve. */
+/** A line is cleared for production once its design task is DONE and its design link is set. A dropship line has no design to approve. */
 export function isLineApproved(line: { designDriveLink: string | null; dropship?: boolean | null }, task: { status: string } | null | undefined): boolean {
   if (line.dropship) return true
-  return !!line.designDriveLink && (!task || task.status === 'DONE')
+  return !!line.designDriveLink && task?.status === 'DONE'
 }
 
 function tokensEqual(a: string, b: string): boolean {

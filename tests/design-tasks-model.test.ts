@@ -159,8 +159,8 @@ describe('Cần làm artwork', () => {
     expect(needsArtwork(t({ status: 'DOING' }))).toBe(true)
   })
 
-  it('leaves out auto, files in hand, library lines, unmapped lines and finished work', () => {
-    for (const over of [{ readiness: 'AUTO' }, { readiness: 'LOW' }, { hasPrint: true }, { fromLibrary: true }, { unmapped: true }, { mapping: 'NO_TEMPLATE' }, { status: 'REVIEW' }, { status: 'DONE' }, { status: 'CANCELLED' }]) {
+  it('leaves out auto, files in hand, unmapped lines and finished work', () => {
+    for (const over of [{ readiness: 'AUTO' }, { readiness: 'LOW' }, { hasPrint: true }, { unmapped: true }, { mapping: 'NO_TEMPLATE' }, { status: 'REVIEW' }, { status: 'DONE' }, { status: 'CANCELLED' }]) {
       expect(needsArtwork(t(over))).toBe(false)
     }
   })

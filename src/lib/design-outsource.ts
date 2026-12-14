@@ -136,7 +136,7 @@ export async function assignOutsource(taskKey: string, user: AuthUser, input: Re
   return prisma.$transaction(async tx => {
     const live = await tx.designTask.findUniqueOrThrow({ where: { id: task.id }, include: { outsource: true } })
     await assertNoOutsourceReview(tx, task.id)
-    if (live.fromLibrary || line.dropship) throw new OutsourceError('Dòng này không cần giao thiết kế', 409)
+    if (line.dropship) throw new OutsourceError('Dòng này không cần giao thiết kế', 409)
     if (await tx.designAgentJob.count({ where: { taskId: task.id, status: { in: ['QUEUED', 'RUNNING'] }, kind: { not: 'LIBRARY_APPLY' } } })) throw new OutsourceError('Design Agent đang giữ task', 409)
     const old = live.outsource
     if (old && input.revision !== old.revision) throw new OutsourceError('Lần giao đã thay đổi, tải lại trước khi lưu', 409)

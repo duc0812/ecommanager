@@ -178,7 +178,7 @@ describe('template slots and ownership', () => {
     expect(line?.designDriveLink).toBe(`/api/design-studio/file/${front!.id}`)
   })
 
-  it('a leader may approve a set that leaves a template area empty once they accept it; it is not saved to the library', async () => {
+  it('a leader may approve a set that leaves a template area empty once they accept it', async () => {
     await prisma.designArtwork.deleteMany({ where: { orderId: TPL_ORDER_ID, shopifyLineId: 'f1' } })
     await prisma.designTask.update({ where: { taskKey: 'DTT2_1' }, data: { status: 'REVIEW' } })
     await addArtwork('f1', 'Front')
@@ -186,7 +186,7 @@ describe('template slots and ownership', () => {
     const r = await transitionTask('DTT2_1', LEAD, { to: 'DONE', acceptMissingAreas: true })
     expect(r.task.status).toBe('DONE')
     const events = await prisma.designTaskEvent.findMany({ where: { task: { taskKey: 'DTT2_1' } }, orderBy: { createdAt: 'desc' }, take: 3 })
-    expect(events.map(e => e.message)).toContain('Duyệt khi chưa có file cho vùng: Back — không lưu vào Design Library')
+    expect(events.map(e => e.message)).toContain('Duyệt khi chưa có file cho vùng: Back')
     const front = await prisma.designArtwork.findFirst({ where: { orderId: TPL_ORDER_ID, shopifyLineId: 'f1', printArea: 'Front' } })
     expect((await prisma.orderLine.findFirst({ where: { orderId: TPL_ORDER_ID, shopifyLineId: 'f1' } }))?.designDriveLink).toBe(`/api/design-studio/file/${front!.id}`)
   })
@@ -244,16 +244,15 @@ describe('DONE when the design already arrived outside the studio', () => {
     await prisma.order.deleteMany({ where: { id: EXT_ORDER_ID } })
   })
 
-  it('keeps the external link and does not touch the order', async () => {
+  it('replaces an external link by the files of the line', async () => {
     await prisma.orderLine.updateMany({ where: { orderId: EXT_ORDER_ID, shopifyLineId: 'x1' }, data: { designDriveLink: EXT_LINK } })
     const r = await transitionTask('DTTX_1', LEAD, { to: 'DONE' })
     expect(r.task.status).toBe('DONE')
-    expect(r.order).toEqual({ id: EXT_ORDER_ID, designReady: false, pipelineStatus: 'PENDING_DESIGN' })
-    const line = await prisma.orderLine.findFirst({ where: { orderId: EXT_ORDER_ID, shopifyLineId: 'x1' } })
-    expect(line?.designDriveLink).toBe(EXT_LINK)
+    const art = await prisma.designArtwork.findFirstOrThrow({ where: { orderId: EXT_ORDER_ID, shopifyLineId: 'x1', removedAt: null } })
+    expect((await prisma.orderLine.findFirstOrThrow({ where: { orderId: EXT_ORDER_ID, shopifyLineId: 'x1' } })).designDriveLink).toBe(`/api/design-studio/file/${art.id}`)
     const events = (await loadTask('DTTX_1'))!.events
-    expect(events.at(-1)).toMatchObject({ type: 'SYSTEM', message: 'Design đã có từ ngoài studio — giữ link hiện tại' })
-    expect(events.some(e => e.message === 'Duyệt design')).toBe(false)
+    expect(events.some(e => e.message === 'Duyệt design')).toBe(true)
+    expect(events.some(e => e.message.includes('giữ link hiện tại'))).toBe(false)
   })
 
   it('a factory-reopened task still rewrites the old link when approved in the studio', async () => {

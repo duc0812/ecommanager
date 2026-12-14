@@ -149,12 +149,12 @@ describe('savePreviewMockups', () => {
     expect((await savePreviewMockups(ORDER_ID)).saved).toBe(1)
   })
 
-  it('an auto mockup does not stop a library link from completing the task', async () => {
+  it('an auto mockup is no print: a link of another order still goes off the line', async () => {
     await reset({ link: 'https://drive.google.com/file/d/lib/view' })
     vi.stubGlobal('fetch', image(jpeg))
     await savePreviewMockups(ORDER_ID)
-    expect((await syncDesignTasks(ORDER_ID)).completed).toBe(1)
-    expect((await prisma.designTask.findUniqueOrThrow({ where: { taskKey: 'PVM1_1' } })).status).toBe('DONE')
+    expect((await syncDesignTasks(ORDER_ID)).foreignLinks).toBe(1)
+    expect((await prisma.designTask.findUniqueOrThrow({ where: { taskKey: 'PVM1_1' } })).status).toBe('NEW')
   })
 
   it('a mockup a person uploaded still marks the line as worked on', async () => {

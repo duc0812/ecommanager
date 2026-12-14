@@ -446,29 +446,20 @@ describe('the link handed to the factory', () => {
     const approved = await transitionTask(t.key, leader, { to: 'DONE' })
     expect(approved.order).toMatchObject({ designReady: true, pipelineStatus: 'READY_TO_PRODUCTION' })
     expect((await lineOf(t)).designDriveLink).toBe(artworkUrl(back.id))
-    const token = (await row(back.id)).publicToken
-    const library = () => prisma.skuSupplierDesign.findUniqueOrThrow({ where: { sku_supplierId: { sku: t.sku, supplierId: SUP } } })
-    expect((await library()).designLink).toBe(`${BASE}/api/public/artwork/${token}/back.png | ${fileLink(front.driveFileId!)}`)
-    const reuse = await makeTask({ withTask: false })
-    await prisma.orderLine.update({ where: { id: reuse.lineId }, data: { designDriveLink: (await library()).designLink } })
-
     failingUploads = []
     expect(await pushPendingArtworksToDrive({ limit: 10, force: true })).toMatchObject({ pushed: 1, failed: 0 })
     expect(inFolder(folder.id)).toEqual(['MOCKUP_look.png', 'back.png', 'front.png'])
     expect((await lineOf(t)).designDriveLink).toBe(folderLink(folder.id))
     expect((await prisma.order.findUniqueOrThrow({ where: { id: t.orderId } })).designDriveLink).toBe(folderLink(folder.id))
-    expect((await library()).designLink).toBe(folderLink(folder.id))
-    expect((await lineOf(reuse)).designDriveLink).toBe(folderLink(folder.id))
   })
 
-  it('approving a task whose print files are all in the folder stores the folder link at once, also in the design library', async () => {
+  it('approving a task whose print files are all in the folder stores the folder link at once', async () => {
     const t = await makeTask({ status: 'REVIEW' })
     await upload(t, 'front.png')
     await upload(t, 'back.png')
     const folder = folderNamed(t.key)!
     await transitionTask(t.key, leader, { to: 'DONE' })
     expect((await lineOf(t)).designDriveLink).toBe(folderLink(folder.id))
-    expect((await prisma.skuSupplierDesign.findUniqueOrThrow({ where: { sku_supplierId: { sku: t.sku, supplierId: SUP } } })).designLink).toBe(folderLink(folder.id))
 
     await transitionTask(t.key, leader, { to: 'DOING' })
     expect((await lineOf(t)).designDriveLink).toBeNull()

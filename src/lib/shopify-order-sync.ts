@@ -13,9 +13,7 @@ import { hasUnresolvedProductLine, isNonProductLine } from '@/lib/order-lines'
 import { createTrelloCard, addAttachmentToCard, getTrelloConfig, shouldCreateCard } from '@/lib/trello'
 import { getTrelloMode } from '@/lib/design-settings'
 import { extractPreviewCdnUrl } from '@/lib/order-line-assets'
-import { resolveOrderDesignByParent, type DesignLineInputV2 } from '@/lib/design-library'
-import { loadReadyDesignEntries, upsertTaskEntry, loadMasterArtworkBySku } from '@/lib/repos/design-library'
-import { matchDesignEntry, type DesignEntry } from '@/lib/design-parent'
+import { orderDesignState, type DesignLineState } from '@/lib/design-ready'
 import { syncDesignTasks } from '@/lib/design-tasks'
 import { dropshipRules, isDropshipLine } from '@/lib/dropship'
 import { fillCustomallFields } from '@/lib/customall-fields'
@@ -38,11 +36,6 @@ function safeParseShipping(json: string | null): SupplierInput['shippingByRegion
 function orderNumberValue(orderName: string | null | undefined) {
   const raw = orderName?.match(/\d+/)?.[0]
   return raw ? Number(raw) : null
-}
-
-function lineDesignType(d: { sku: string | null; resolvedSupplierId: string | null }, entries: DesignEntry[]): string {
-  const m = matchDesignEntry(d.sku, d.resolvedSupplierId, entries)
-  return m?.designType ?? 'NON_CUSTOM'
 }
 
 export type StoreOrderSyncResult = {
@@ -159,8 +152,6 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
   // Cards are created only while Trello and Design Studio run side by side; READ_ONLY and OFF create none.
   // Trello only ever held Litzzy's design cards, so another store's orders never get one.
   const trelloConfig = store.orderPrefix === 'LIT' && (await getTrelloMode()) === 'BOTH' ? await getTrelloConfig() : null
-  const designEntries = await loadReadyDesignEntries()
-  const masterArtworkBySku = await loadMasterArtworkBySku()
 
   let cursor: string | null = null
   let totalSynced = 0
@@ -287,7 +278,7 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
         ? existing.pipelineStatus as PipelineStatus
         : null
 
-      const designInputs: DesignLineInputV2[] = resolvedLines.map((r, idx) => {
+      const designInputs: DesignLineState[] = resolvedLines.map((r, idx) => {
         const sp = r.pbResolve.supplierProductId ? supplierProductById.get(r.pbResolve.supplierProductId) : null
         return {
           index: idx,
@@ -295,22 +286,20 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
           isNonProduct: isNonProductLine({ sku: r.line.sku, productTitle: r.line.title, shopifyProductType: r.line.productType }),
           requiresDesign: !!sp?.supplierId && !(r.line.productId && isDropshipLine(dropship.get(r.line.productId), r.line.selectedOptions, o.shippingCountry)),
           resolvedSupplierId: sp?.supplierId ?? null,
-          supplierSku: sp?.sku ?? null,
           existingDesignLink: existingLineLinks.get(r.line.id) ?? null,
           customized: isLineCustomized({ customAttributes: r.line.customAttributes, previewCdnUrl: extractPreviewCdnUrl(r.line.customAttributes) }),
         }
       })
       const hasDesignLine = designInputs.some(d => !d.isNonProduct && d.requiresDesign)
-      const designResolution = resolveOrderDesignByParent(designInputs, designEntries)
-      const libraryDesignLinkByIndex = new Map(designResolution.lineLinks.map(l => [l.index, l.designLink]))
+      const designResolution = orderDesignState(designInputs)
 
       // Re-evaluate order type every sync from per-line families (not sticky)
       const orderType = reduceOrderType(
         designInputs
           .filter(d => !d.isNonProduct && d.requiresDesign)
-          .map(d => lineFamily({ customized: d.customized, designType: lineDesignType(d, designEntries) })),
+          .map(d => lineFamily(d)),
       )
-      const effectiveDesignReady = designResolution.orderDesignReady || (existing?.designReady === true && existing?.trelloCardId != null)
+      const effectiveDesignReady = designResolution.ready || (existing?.designReady === true && existing?.trelloCardId != null)
 
       const detected = autoDetectStatus({
         financialStatus: o.financialStatus,
@@ -383,7 +372,7 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
                 ? supplierProductById.get(resolvedLines[idx].pbResolve.supplierProductId!)?.sku ?? null
                 : null)
               : null,
-            designDriveLink: libraryDesignLinkByIndex.get(idx) ?? null,
+            designDriveLink: null,
             customized: designInputs[idx]?.customized ?? false,
             imageUrl: l.imageUrl ?? null,
             imageIsVariant: l.imageUrl ? !!l.imageIsVariant : null,
@@ -407,16 +396,6 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
         select: { trelloCardId: true },
       })
       await prisma.order.update({ where: { id: o.id }, data: { orderType } })
-
-      // Auto-create task rows for missing non-custom designs
-      for (const m of designResolution.missing) {
-        const li = designInputs[m.index]
-        if (!li || li.customized || !m.sku || !m.supplierId) continue
-        await upsertTaskEntry({
-          sku: m.sku, supplierId: m.supplierId,
-          trelloCardId: existingOrder?.trelloCardId ?? null,
-        })
-      }
 
       if (!allProductLinesMapped && existingOrder?.trelloCardId) {
         await prisma.order.update({
@@ -462,7 +441,7 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
                 designTemplateUrl: raw?.designTemplateUrl ?? null,
               }
             })
-            const { name: cardName, desc } = buildTrelloCardContent(o.name, cardLines, orderType === 'CUSTOM' ? 'CUSTOM' : 'NON_CUSTOM', masterArtworkBySku)
+            const { name: cardName, desc } = buildTrelloCardContent(o.name, cardLines, orderType === 'CUSTOM' ? 'CUSTOM' : 'NON_CUSTOM')
             const card = await createTrelloCard(trelloConfig, cardName, desc)
             await prisma.order.update({
               where: { id: o.id },
@@ -487,20 +466,6 @@ export async function syncStoreOrders(storeId: string, opts: { fromOrderName?: s
               }
             }
 
-            // Link every missing, non-customized design line to this card (all order types).
-            for (const m of designResolution.missing) {
-              const li = designInputs[m.index]
-              if (!li || li.customized || !m.sku || !m.supplierId) continue
-              await prisma.skuSupplierDesign.upsert({
-                where: { sku_supplierId: { sku: m.sku, supplierId: m.supplierId } },
-                create: {
-                  sku: m.sku, supplierId: m.supplierId,
-                  trelloCardId: card.id, source: 'TRELLO', ready: false,
-                  matchMode: 'VARIANT', designType: 'NON_CUSTOM',
-                },
-                update: { trelloCardId: card.id },
-              })
-            }
           } catch (e: any) {
             errors.push(`Trello card creation failed for ${o.name}: ${e.message}`)
           }

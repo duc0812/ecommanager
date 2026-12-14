@@ -7,7 +7,7 @@ import { DESIGN_AREA_SOURCE_PREFIX, MOCKUP_LINK_SOURCE } from '@/lib/csv-templat
 import { lineKeysOf } from '@/lib/order-lines'
 import { resolveStateCode } from '@/lib/shipping-address'
 import { effectiveBaseCost } from '@/lib/order-profit'
-import { pickExportDesignLink } from '@/lib/export-design'
+import { isOwnDesignLink, joinDesignLinks } from '@/lib/design-links'
 import { resolveExportDesignLinks, type ExportLinkProblem } from '@/lib/export-design-links'
 import type { listOrdersWithLines } from '@/lib/repos/orders'
 
@@ -16,9 +16,28 @@ const ORDER_DESIGN_SOURCE = 'order.designDriveLink'
 
 type ExportOrder = Awaited<ReturnType<typeof listOrdersWithLines>>[number]
 
-/** An order still in design has no order-level link yet; a line approved ahead of the others brings its own. */
-function orderLinkOf(o: ExportOrder, lines: ExportOrder['lines']): string | null {
-  return o.designDriveLink ?? lines[0]?.designDriveLink ?? null
+/**
+ * Lines not sent yet whose stored link is not their own: they are stopped here whatever put the link there. A line that
+ * already went out keeps its stored link, so an old export can be written again.
+ */
+async function foreignLinkProblems(candidates: { order: ExportOrder; line: ExportOrder['lines'][number] }[]): Promise<ExportLinkProblem[]> {
+  const open = candidates.filter(c => !c.line.dropship && !c.line.exportedAt && !c.order.exportedAt)
+  const problems: ExportLinkProblem[] = []
+  for (let i = 0; i < open.length; i += 400) {
+    const part = open.slice(i, i + 400)
+    const orderIds = Array.from(new Set(part.map(c => c.order.id)))
+    const [files, tasks] = await Promise.all([
+      prisma.designArtwork.findMany({ where: { orderId: { in: orderIds } }, select: { id: true, orderId: true, shopifyLineId: true, driveWebViewLink: true, publicToken: true } }),
+      prisma.designTask.findMany({ where: { orderId: { in: orderIds } }, select: { orderId: true, shopifyLineId: true, driveFolderUrl: true } }),
+    ])
+    for (const { order, line } of part) {
+      const mine = <T extends { orderId: string; shopifyLineId: string }>(r: T) => r.orderId === order.id && r.shopifyLineId === line.shopifyLineId
+      if (isOwnDesignLink(line.designDriveLink, files.filter(mine), tasks.find(mine)?.driveFolderUrl)) continue
+      const key = lineKeysOf(order.shopifyOrderNumber, order.lines).get(line.shopifyLineId) ?? line.productTitle
+      problems.push({ orderNumber: order.shopifyOrderNumber, reason: `dòng ${key}: link design không phải file của chính dòng này — duyệt lại trong Design Studio` })
+    }
+  }
+  return problems
 }
 
 /** The rows of a supplier's export: what the CSV file prints and what the sheet channel writes. Links are resolved only for the columns asked for. */
@@ -64,37 +83,28 @@ export async function buildOrdersForCsv({ orders, supplierId, columns, perOrder,
     })
     : []
   const supplierProductBySku = new Map(supplierProducts.map(p => [p.sku, p]))
-  const shopifySkus = Array.from(new Set(
-    orders.flatMap(o => o.lines.map(l => l.sku).filter((sku): sku is string => Boolean(sku))),
-  ))
-  const skuDesigns = shopifySkus.length > 0
-    ? await prisma.skuDesign.findMany({
-      where: { sku: { in: shopifySkus } },
-      select: { sku: true, driveLink: true },
-    })
-    : []
-  const skuDesignBySku = new Map(skuDesigns.map(s => [s.sku, s]))
-
   const wantsOrderLink = columns.some(c => c.source === ORDER_DESIGN_SOURCE)
   const wantsJoinedLinks = !perOrder && columns.some(c => LINE_DESIGN_SOURCES.includes(c.source))
   const wantsAreaLinks = !perOrder && columns.some(c => c.source.startsWith(DESIGN_AREA_SOURCE_PREFIX))
   const wantsMockupLinks = !perOrder && columns.some(c => c.source === MOCKUP_LINK_SOURCE)
   const wantsLineLinks = wantsJoinedLinks || wantsAreaLinks
+  if (wantsOrderLink || wantsLineLinks) {
+    const foreign = await foreignLinkProblems(candidates)
+    if (foreign.length > 0) return { problems: foreign, ordersForCsv: [] }
+  }
   // Links are resolved only for the columns the template prints, so a template without a design column never fails on one.
   const designLinks = await resolveExportDesignLinks(
     wantsOrderLink || wantsLineLinks || wantsMockupLinks
       ? orders.flatMap(o => {
         const lines = linesOf(o)
         if (lines.length === 0) return []
-        // The order-level link is printed by its own column, or as the fallback of a line that has no link.
-        const orderLinkUsed = wantsOrderLink || (wantsLineLinks && lines.some(l => !l.designDriveLink))
         return [{
           id: o.id, storeId: o.storeId, shopifyOrderNumber: o.shopifyOrderNumber,
-          designDriveLink: orderLinkUsed ? orderLinkOf(o, lines) : null, lines: wantsLineLinks || wantsMockupLinks ? lines : [],
+          designDriveLink: null, lines,
         }]
       })
       : [],
-    { design: wantsJoinedLinks, areas: wantsAreaLinks, mockup: wantsMockupLinks },
+    { design: wantsJoinedLinks || wantsOrderLink, areas: wantsAreaLinks, mockup: wantsMockupLinks },
   )
   if (designLinks.problems.length > 0) return { problems: designLinks.problems, ordersForCsv: [] }
 
@@ -102,6 +112,8 @@ export async function buildOrdersForCsv({ orders, supplierId, columns, perOrder,
     .map(o => {
       const lineKeys = lineKeysOf(o.shopifyOrderNumber, o.lines)
       const exportableLines = linesOf(o)
+      const linkOf = (l: ExportOrder['lines'][number]) => designLinks.byLineId.get(l.id)?.joined ?? designLinks.translate(l.designDriveLink)
+      const orderLinks = exportableLines.map(linkOf).filter((url): url is string => !!url)
       return {
         shopifyOrderNumber: o.shopifyOrderNumber,
         customerName: o.customerName,
@@ -117,19 +129,13 @@ export async function buildOrdersForCsv({ orders, supplierId, columns, perOrder,
         shippingPhone: o.shippingPhone,
         financialStatus: o.financialStatus,
         fulfillmentStatus: o.fulfillmentStatus,
-        designDriveLink: designLinks.translate(orderLinkOf(o, exportableLines)),
+        designDriveLink: orderLinks.length > 0 ? joinDesignLinks(orderLinks.map(url => ({ url }))) : null,
         trelloCardUrl: o.trelloCardUrl,
         placedAt: o.placedAt,
         lines: exportableLines.map(l => {
           const supplierProduct = l.resolvedSupplierSku ? supplierProductBySku.get(l.resolvedSupplierSku) : null
           const studio = designLinks.byLineId.get(l.id)
-          const designDriveLink = studio?.joined ?? designLinks.translate(pickExportDesignLink({
-            lineDesignLink: l.designDriveLink,
-            orderDesignLink: o.designDriveLink,
-            orderType: o.orderType,
-            sku: l.sku,
-            skuDesignLink: l.sku ? skuDesignBySku.get(l.sku)?.driveLink ?? null : null,
-          }))
+          const designDriveLink = linkOf(l)
           return {
             lineKey: lineKeys.get(l.shopifyLineId) ?? '',
             designNote: l.designNote,

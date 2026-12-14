@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { prisma } from '@/lib/db'
 import { DROPSHIP_TASK_MESSAGE, listTasks, syncDesignTasks } from '@/lib/design-tasks'
 import { readyLines } from '@/lib/line-export'
-import { designReadyHolds } from '@/lib/design-library'
+import { designReadyHolds } from '@/lib/design-ready'
 import { handoffStateFor } from '@/lib/supplier-handoff'
 
 const ORDER_ID = 'gid://test/Order/dropship-1'

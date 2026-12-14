@@ -117,6 +117,10 @@ async function makeOrder(opts: OrderOpts = {}) {
           designDriveLink: 'https://drive.google.com/x',
         }] : []),
       ] },
+      designTasks: { create: [
+        { shopifyLineId: lineId, taskKey: `PGP${1000 + seq}_1`, status: opts.approved === false ? 'REVIEW' : 'DONE' },
+        ...(opts.extraLine ? [{ shopifyLineId: `${lineId}-b`, taskKey: `PGP${1000 + seq}_2`, status: 'DONE' }] : []),
+      ] },
     },
   })
   let artworkId: string | null = null
@@ -696,7 +700,7 @@ describe('GET /api/public/artwork/[token]/[fileName]', () => {
     await prisma.orderLine.updateMany({ where: { orderId: o.id }, data: { designDriveLink: '/api/design-studio/file/x' } })
     expect((await fetchArt(token, 'main.png')).status).toBe(200)
 
-    await prisma.designTask.create({ data: { orderId: o.id, shopifyLineId: o.lineId, taskKey: `${o.number}_1`, status: 'REJECTED' } })
+    await prisma.designTask.updateMany({ where: { orderId: o.id }, data: { status: 'REJECTED' } })
     expect((await fetchArt(token, 'main.png')).status).toBe(404)
     await prisma.designTask.updateMany({ where: { orderId: o.id }, data: { status: 'DONE' } })
     expect((await fetchArt(token, 'main.png')).status).toBe(200)

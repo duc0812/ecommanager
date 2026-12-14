@@ -100,7 +100,6 @@ afterAll(async () => {
   await prisma.order.deleteMany({ where: { storeId } })
   await prisma.shopifyStore.deleteMany({ where: { id: storeId } })
   await prisma.variantManualMapping.deleteMany({ where: { shopifyVariantId: VARIANT_ID } })
-  await prisma.skuSupplierDesign.deleteMany({ where: { supplierId: SUP } })
   await prisma.supplier.deleteMany({ where: { id: SUP } })
   await prisma.appSetting.deleteMany({ where: { key: 'design.settings' } })
 })
@@ -226,22 +225,15 @@ describe('Trello sync never overwrites Design Studio work', () => {
       events: { create: [{ type: 'STATUS', message: 'Nhận việc', actorId: userId }, { type: 'STATUS', message: 'Duyệt design', actorId: userId }] } } })
   })
 
-  it('fills untouched lines, leaves lines with a file or a task a person moved, and counts what it kept', async () => {
+  it('takes no design from a card: every line keeps what it had, whoever touched it', async () => {
     state.cards = [{
       id: 'card-own', name: '#TMO1 - TMO-1 / TMO-2', url: 'https://trello.com/c/own',
       attachments: [1, 2, 3, 4, 5, 6].map(n => ({ name: `TMO1_${n}`, url: att(n) })),
     }]
     const body = await (await trelloSync()).json()
     const links = Object.fromEntries((await prisma.orderLine.findMany({ where: { orderId: ORDER } })).map(l => [l.shopifyLineId, l.designDriveLink]))
-    expect(links).toEqual({
-      o1: att(1),          // nobody touched it
-      o2: STUDIO_LINK,     // approved in the studio, has a file
-      o3: null,            // a designer took the task
-      o4: att(4),          // reopened by the system only — Trello still owns it
-      o5: att(5),          // its only file was removed
-      o6: OLD_TRELLO,      // approved by a person in the studio
-    })
-    expect(body.studioLinesKept).toBe(3)
+    expect(links).toEqual({ o1: null, o2: STUDIO_LINK, o3: null, o4: OLD_TRELLO, o5: null, o6: OLD_TRELLO })
+    expect(body).toEqual({ updated: 1, cardsChecked: 1 })
     const order = await prisma.order.findUniqueOrThrow({ where: { id: ORDER } })
     expect(order.designReady).toBe(false)
     expect(order.pipelineStatus).toBe('PENDING_DESIGN')

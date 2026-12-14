@@ -10,7 +10,7 @@ import { DriveTimeoutError, type DeliveryDrive } from '@/lib/delivery/drive'
 import { DeliveryLineMissingError, deliveryTaskState } from '@/lib/delivery/task-state'
 import type { CommitError, CommitInput, CommitResult, TaskState } from '@/lib/delivery/types'
 import {
-  driveBusyRefusal, driveFileError, duplicateFileError, inDesignLibrary, inputError, isAlreadyApplied, isStale, layoutCheck, refuse, sameIds, slotWarnings,
+  driveBusyRefusal, driveFileError, duplicateFileError, inputError, isAlreadyApplied, isStale, layoutCheck, refuse, sameIds, slotWarnings,
   staleRefusal,
 } from '@/lib/delivery/commit-checks'
 import { RESUBMIT_EVENT, pushEventMessage } from '@/lib/delivery/commit-text'
@@ -90,7 +90,7 @@ async function lookupShortcuts(ctx: Ctx, plan: Plan, drive: DeliveryDrive): Prom
   for (const r of plan.retire) {
     if (!r.driveFileId) continue
     const elsewhere = await prisma.designArtwork.findFirst({ where: { driveFileId: r.driveFileId, NOT: { orderId, shopifyLineId } }, select: { id: true } })
-    if (!elsewhere && !(await inDesignLibrary(r.driveFileId))) continue
+    if (!elsewhere) continue
     try {
       found.set(r.id, { shortcutId: await drive.findShortcut(state.folder.id, r.driveFileId), failed: null })
     } catch (err: any) {

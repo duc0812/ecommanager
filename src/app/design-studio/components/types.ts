@@ -30,7 +30,7 @@ export type TaskRow = {
   sku: string | null; productTitle: string; variantTitle: string | null; previewUrl: string | null; imageUrl: string | null
   supplierName: string | null; customized: boolean; storeName: string
   dropship: boolean
-  fromLibrary: boolean; unmapped: boolean; hasPrint: boolean; productKey: string
+  unmapped: boolean; hasPrint: boolean; productKey: string
   mapping: 'READY' | 'UNMAPPED' | 'NO_TEMPLATE'; mappingHint: string | null
   agent: 'QUEUED' | 'RUNNING' | null
 }
@@ -86,7 +86,6 @@ export type WorkspaceLine = {
   supplierProduct?: string | null
   templateUrl: string | null
   masterArtworkUrl: string | null
-  libraryDesignLink: string | null
   designStatus: string
   designDriveLink: string | null
   designNote: string | null

@@ -56,16 +56,12 @@ function swapPublicLink(stored: string, marker: string, driveLink: string): stri
 }
 
 /**
- * Before the push, a file the app still held went out as a public URL: into the design library (studio-library) and,
- * through the library, into lines of later orders. Those copies now get the Drive link, which does not depend on the source task.
+ * Before the push, a file the app still held went out as a public URL, also into lines of later orders. Those copies now get
+ * the Drive link, which does not depend on the source task.
  */
 async function replacePublicLinks(publicToken: string | null, driveLink: string) {
   if (!publicToken) return
   const marker = `/api/public/artwork/${publicToken}/`
-  const where = { designLink: { contains: marker } }
-  for (const row of await prisma.skuSupplierDesign.findMany({ where, select: { id: true, designLink: true } })) {
-    await prisma.skuSupplierDesign.updateMany({ where: { id: row.id }, data: { designLink: swapPublicLink(row.designLink ?? '', marker, driveLink) } })
-  }
   const lineWhere = { designDriveLink: { contains: marker } }
   for (const row of await prisma.orderLine.findMany({ where: lineWhere, select: { id: true, designDriveLink: true } })) {
     await prisma.orderLine.updateMany({ where: { id: row.id }, data: { designDriveLink: swapPublicLink(row.designDriveLink ?? '', marker, driveLink) } })

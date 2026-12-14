@@ -44,9 +44,9 @@ Last updated: 2026-05-19
 - CSV template builder with live preview + Export Center (date range, supplier, template, preview, download, mark exported)
 - Tab-based `/orders` UI (Printful-style): All + 11 status tabs with counts, search, More Filters panel, status dropdown per row, bulk action bar
 - Combined Project P&L: Fulfillment Profit − Meta Ad Spend − Staff Cost = Net Profit per project, visible on `/projects`
-- Design Library (`/fulfillment/design-library`): SKU × Supplier design tracking with per-supplier design requirement gate, Trello card fallback/populate, CSV import
+- [REMOVED 12/14/2026] Design Library (`/fulfillment/design-library`): SKU × Supplier design tracking with per-supplier design requirement gate, Trello card fallback/populate, CSV import
 
-### Design Library (2026-08-28)
+### Design Library (2026-08-28) — REMOVED 12/14/2026, history only
 - New Prisma model `SkuSupplierDesign` (per SKU × Supplier): `designLink`, `ready`, `source` (MANUAL|TRELLO), `trelloCardId`; unique constraint `(sku, supplierId)`
 - `SkuDesign` repurposed as master artwork per SKU
 - Order sync gate per supplier: line needs design only if resolved `SupplierProduct.requiresDesign=true`; order is design-ready ("đẩy thẳng") when all design-required lines have ready `SkuSupplierDesign` for their supplier
@@ -368,7 +368,7 @@ Leader = SUPERADMIN or ADMIN (`isLeader`); everyone else is a Designer.
 - after every order touched by `POST /api/trello/sync`, `PATCH /api/fulfillment/orders/[id]/status` and `POST /api/fulfillment/orders/bulk-status` (via `syncDesignTasksForOrders`, only for orders that have a task or sit in PENDING_DESIGN / DESIGN_REJECTED; errors come back as `designTaskErrors`, never fail the write);
 - on demand via `POST /api/design-studio/tasks/sync` (body `{orderId}`, or `{}` for every PENDING_DESIGN / DESIGN_REJECTED order plus every order with a task not DONE/CANCELLED; the "Đồng bộ task" button; per-order errors in `errors`).
 
-It is idempotent: existing tasks keep status/assignee; a cancelled/refunded order cancels open tasks; a line that already has `designDriveLink` (Trello / Design Library) marks its task DONE ("done outside").
+It is idempotent: existing tasks keep status/assignee; a cancelled/refunded order cancels open tasks; a line already at its supplier with no studio file marks its task DONE; a line not sent yet whose link is not its own loses that link (12/14/2026).
 **Factory rejection.** When the order is DESIGN_REJECTED, a DONE task goes to REJECTED with reason `Xưởng trả file` (SYSTEM "Xưởng trả file — mở lại task", counted as `reopened`); a line with a link but no task gets a new task in that state. While the reason `Xưởng trả file` is on the task, sync never auto-completes it from the old link, and studio approval rewrites the link through `updateLine` (a leader's later REJECTED keeps that reason; studio DONE clears the reasons).
 
 **Permission / settings / templates.**
@@ -686,3 +686,14 @@ Owner 12/04/2026: "Setup giúp tôi để gửi đơn và đồng bộ tracking 
 - Merchize SKUs are one per colour × size: `scripts/import-merchize-catalog.mjs --sku 5000US --colors "..." --template "..." --size 4200x4800 --dpi 300 --areas Front [--apply]` writes `SupplierProduct` rows (sku = apiSku = variant SKU, variant2 = Color, baseCost = dtf_tier1, shippingByRegion from the catalogue) and the print template. `swapToSizeSibling` now swaps colour + size for colour-keyed supplier products, profile/base override pins included.
 - Per-product mapping: `node scripts/merchize/run.cjs map-product-colours <storeId> <productGid> <parentSku> Style=Tshirt --colors=... [--apply]` (one override row per colour Merchize sells; colours it lacks keep the old mapping). Gildan 5000US print area = 4200×4800 @300 (14×16 in), read from Merchize's own PSD smart object.
 - Quirk seen while testing: re-evaluating an order whose lines have no Shopify SKU moves PENDING_DESIGN → READY_TO_PRODUCTION (`recalculateMissingOrderLineCosts` counts design lines by `l.sku`). Handoff still waits for approved tasks.
+
+## Design Library removed — 2026-12-14
+
+The SKU-keyed Design Library sent LIT7072_1 (Sly) to the factory with the Huf files of LIT6953_1: one SKU covered several options. The shop owner had the whole feature removed; artwork is reused only from the local library (NAS).
+
+- A line goes to a supplier only when its own Design Studio task is DONE and `designDriveLink` is its own: its task folder or a file uploaded to it (`isOwnDesignLink`, `src/lib/design-links.ts`). `isDesignOpen`, `isLineApproved` and the CSV export all enforce it.
+- The 15-minute task sync takes another order's link off an unsent line (`dropForeignLink`, `src/lib/design-tasks.ts`). Trello sync only ties a card to its order; its Drive attachments no longer become a design.
+- No mockup or print is attached by SKU. Do not bring that back.
+- Tables `SkuSupplierDesign` / `SkuDesign` stay as an archive that no code reads; `DesignTask.fromLibrary` stays in the schema and is always written false.
+- "Sản phẩm" and the AUTO / Làm tay label are a different feature (what the local library covers) and stay.
+- Every deploy must keep these rules. On 12/14/2026 prod also ran uncommitted work of other sessions that is not on main: compare `/home/podmanager` with main before deploying main.

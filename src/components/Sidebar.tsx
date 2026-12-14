@@ -43,7 +43,6 @@ const nav: NavEntry[] = [
   { type: 'child', href: '/design-studio/outsource', icon: 'handshake', label: 'Design Outsource' },
   { type: 'child', href: '/design-studio/products', icon: 'inventory_2', label: 'Sản phẩm' },
   { type: 'child', href: '/design-studio/products/fonts', icon: 'font_download', label: 'Fonts' },
-  { type: 'child', href: '/fulfillment/design-library', icon: 'palette', label: 'Design Library' },
   { type: 'child', href: '/design-studio/settings', icon: 'settings', label: 'Settings' },
   { type: 'divider' },
   { type: 'group', label: 'Customer Service' },

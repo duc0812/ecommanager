@@ -64,11 +64,9 @@ describe('promoteFolderLink with files shared between lines', () => {
     expect(await lineLink(l.orderId)).toBe(fileLink('tfp-was'))
   })
 
-  it('a file only this line holds still turns into the folder link, in the library too', async () => {
-    const library = await prisma.skuSupplierDesign.create({ data: { sku: 'TFP-LIB3', supplierId: fx.supplierId, designLink: fileLink('tfp-solo'), ready: true } })
+  it('a file only this line holds still turns into the folder link', async () => {
     const l = await lineWith([{ printArea: 'Front', driveFileId: 'tfp-solo' }], fileLink('tfp-solo'))
     expect(await promoteFolderLink(l.orderId, 'l1')).toBe(true)
-    expect((await prisma.skuSupplierDesign.findUniqueOrThrow({ where: { id: library.id } })).designLink).toBe(l.folder)
     expect(await lineLink(l.orderId)).toBe(l.folder)
   })
 })

@@ -383,9 +383,10 @@ describe('handoff state', () => {
     await prisma.orderLine.create({
       data: {
         orderId: o.id, shopifyLineId: `mzl-other-${seq}`, productTitle: 'Jeep Girl Hoodie', variantTitle: 'Pullover Hoodie / L', qty: 1, linePosition: 2,
-        unitPrice: 39.95, resolvedSupplierId: 'sup_mango_mz', resolvedSupplierSku: 'GAF-L', customized: false, sku: 'TN2805261455-PULLOVER-HOODIE-L',
+        unitPrice: 39.95, resolvedSupplierId: 'sup_mango_mz', resolvedSupplierSku: 'GAF-L', customized: false, sku: 'TN2805261455-PULLOVER-HOODIE-L', designDriveLink: '/api/design-studio/file/placeholder',
       },
     })
+    await prisma.designTask.create({ data: { orderId: o.id, shopifyLineId: `mzl-other-${seq}`, taskKey: `MZ${1000 + seq}_2`, status: 'DONE' } })
     const p = await (await preview(o.id)).json()
     expect(p.issues.find((i: any) => i.code === 'MIXED_SUPPLIER')).toMatchObject({ level: 'warning' })
     expect(p.issues.filter((i: any) => i.level === 'error')).toEqual([])
@@ -429,9 +430,10 @@ describe('no CSV for Merchize', () => {
     await prisma.orderLine.create({
       data: {
         orderId, shopifyLineId: `mzl-other-${seq}`, productTitle: 'Jeep Girl Hoodie', variantTitle: 'Pullover Hoodie / L', qty: 1, linePosition: 2,
-        unitPrice: 39.95, resolvedSupplierId: 'sup_mango_mz', resolvedSupplierSku: 'GAF-L', customized: false, sku: 'TN2805261455-PULLOVER-HOODIE-L',
+        unitPrice: 39.95, resolvedSupplierId: 'sup_mango_mz', resolvedSupplierSku: 'GAF-L', customized: false, sku: 'TN2805261455-PULLOVER-HOODIE-L', designDriveLink: '/api/design-studio/file/placeholder',
       },
     })
+    await prisma.designTask.create({ data: { orderId, shopifyLineId: `mzl-other-${seq}`, taskKey: `MZ${1000 + seq}_2`, status: 'DONE' } })
   }
   const removeOtherLine = async (orderId: string) => {
     await prisma.orderLine.deleteMany({ where: { orderId, linePosition: 2 } })

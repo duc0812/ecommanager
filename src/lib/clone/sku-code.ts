@@ -83,8 +83,6 @@ export async function isCodeTaken(code: string, deps: SkuCodeDeps): Promise<bool
   const hit = async (found: Promise<unknown>) => (await found) !== null
   if (await hit(prisma.cloneJob.findUnique({ where: { skuCode: code }, select: { id: true } }))) return true
   if (await hit(prisma.orderLine.findFirst({ where: { sku: { startsWith: code } }, select: { id: true } }))) return true
-  if (await hit(prisma.skuSupplierDesign.findFirst({ where: { sku: { startsWith: code } }, select: { id: true } }))) return true
-  if (await hit(prisma.skuDesign.findFirst({ where: { sku: { startsWith: code } }, select: { id: true } }))) return true
   if (await hit(prisma.artworkEntry.findFirst({ where: { title: { contains: code } }, select: { id: true } }))) return true
   if (await hit(prisma.productProfile.findFirst({ where: { title: { contains: code } }, select: { id: true } }))) return true
   for (const storeId of await deps.storeIds()) {

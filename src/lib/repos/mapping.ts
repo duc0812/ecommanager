@@ -9,7 +9,7 @@ import {
   buildTypeAliases,
 } from '@/lib/product-mapping'
 import { hasUnresolvedProductLine, isNonProductLine, needsDesign, productLinesOnly } from '@/lib/order-lines'
-import { designReadyHolds } from '@/lib/design-library'
+import { designReadyHolds } from '@/lib/design-ready'
 import { autoDetectStatus, isValidPipelineStatus, type PipelineStatus } from '@/lib/pipeline-status'
 
 // ── ProductBase ───────────────────────────────────────────

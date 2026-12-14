@@ -104,29 +104,23 @@ export function linkHoldsFileId(link: string, id: string): boolean {
   return false
 }
 
-/** A file the design library links to (SkuSupplierDesign.designLink), whether or not any order line has a row for it. */
-export async function inDesignLibrary(driveFileId: string): Promise<boolean> {
-  const rows = await prisma.skuSupplierDesign.findMany({ where: { designLink: { contains: driveFileId } }, select: { designLink: true } })
-  return rows.some(r => !!r.designLink && linkHoldsFileId(r.designLink, driveFileId))
-}
-
 async function isShortcutTarget(driveFileId: string, line: { orderId: string; shopifyLineId: string }): Promise<boolean> {
   const live = await prisma.designArtwork.findFirst({
     where: { driveFileId, kind: 'PRINT', removedAt: null, NOT: { orderId: line.orderId, shopifyLineId: line.shopifyLineId } }, select: { id: true },
   })
-  return !!live || inDesignLibrary(driveFileId)
+  return !!live
 }
 
 /**
  * Every file must be on Drive, not trashed, the size the machine sent, and in the incoming or task folder; a shortcut points at
- * another line's live print or at a file of the design library.
+ * another line's live print.
  */
 export async function driveFileError(files: DeliveryFile[], state: TaskState, line: { orderId: string; shopifyLineId: string }, drive: DeliveryDrive): Promise<CommitError | null> {
   for (const f of files) {
     if (f.shortcutOf) {
       if (f.driveFileId !== f.shortcutOf) return refuse(400, 'bad_shortcut', `${f.printArea}: driveFileId phải trùng shortcutOf`)
       if (!(await isShortcutTarget(f.shortcutOf, line))) {
-        return refuse(400, 'bad_shortcut', `${f.printArea}: file gốc ${f.shortcutOf} không phải file in đang dùng của dòng đơn khác hay file của thư viện design`)
+        return refuse(400, 'bad_shortcut', `${f.printArea}: file gốc ${f.shortcutOf} không phải file in đang dùng của dòng đơn khác`)
       }
     }
     const info = await drive.fileInfo(f.driveFileId)

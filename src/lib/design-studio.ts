@@ -5,8 +5,6 @@ import { visibleCustomAttributes, customerDesignLink, addOnSummaries, type AddOn
 import { extractPreviewCdnUrl } from '@/lib/order-line-assets'
 import { isNonProductLine, needsDesign } from '@/lib/order-lines'
 import { lineDesignStatus, type LineDesignStatus } from '@/lib/design-status'
-import { loadReadyDesignEntries } from '@/lib/repos/design-library'
-import { matchDesignEntry } from '@/lib/design-parent'
 import { autoDetectStatus, type PipelineStatus } from '@/lib/pipeline-status'
 import { fetchOrderLinePropsByNames, type ShopifyOrderLineProps } from '@/lib/shopify-orders'
 import { getStoreConnectionByShop, tryStoreConnection } from '@/lib/store-connections'
@@ -52,7 +50,6 @@ export type WorkspaceLine = {
   supplierProduct: string | null
   templateUrl: string | null
   masterArtworkUrl: string | null
-  libraryDesignLink: string | null
   designStatus: LineDesignStatus
   designDriveLink: string | null
   designNote: string | null
@@ -203,9 +200,8 @@ export async function loadWorkspace(orderId: string): Promise<Workspace | null> 
   if (!order.store.project) return null
 
   const supplierIds = Array.from(new Set(order.lines.map(l => l.resolvedSupplierId).filter(Boolean) as string[]))
-  const skus = Array.from(new Set(order.lines.map(l => l.sku).filter(Boolean) as string[]))
   const productIds = Array.from(new Set(order.lines.map(l => l.shopifyProductId).filter(Boolean) as string[]))
-  const [suppliers, supplierProducts, skuDesigns, designEntries, profiles] = await Promise.all([
+  const [suppliers, supplierProducts, profiles] = await Promise.all([
     supplierIds.length ? prisma.supplier.findMany({ where: { id: { in: supplierIds } }, select: { id: true, name: true, code: true, apiType: true } }) : [],
     supplierIds.length
       ? prisma.supplierProduct.findMany({
@@ -213,8 +209,6 @@ export async function loadWorkspace(orderId: string): Promise<Workspace | null> 
           select: { supplierId: true, sku: true, designTemplateUrl: true, productName: true, variant1Value: true, variant2Value: true },
         })
       : [],
-    skus.length ? prisma.skuDesign.findMany({ where: { sku: { in: skus } }, select: { sku: true, driveLink: true } }) : [],
-    loadReadyDesignEntries(),
     productIds.length
       ? prisma.productProfile.findMany({ where: { storeId: order.storeId, shopifyProductId: { in: productIds } }, select: { shopifyProductId: true, masterArtworkUrl: true } })
       : [],
@@ -224,12 +218,10 @@ export async function loadWorkspace(orderId: string): Promise<Workspace | null> 
   const templateByKey = new Map(supplierProducts.map(p => [`${p.supplierId}::${p.sku}`, p.designTemplateUrl]))
   const supplierProductByKey = new Map(supplierProducts.map(p => [`${p.supplierId}::${p.sku}`,
     [p.productName, p.variant1Value, p.variant2Value].filter(Boolean).join(' · ') || null]))
-  const masterBySku = new Map(skuDesigns.map(d => [d.sku, d.driveLink]))
 
   const lines: WorkspaceLine[] = order.lines.map(l => {
     const attrs = parseAttributes(l.customAttributesJson)
     const isNonProduct = isNonProductLine(l)
-    const entry = matchDesignEntry(l.sku, l.resolvedSupplierId, designEntries)
     const preview = l.previewCdnUrl ?? extractPreviewCdnUrl(attrs)
     const productUrl = safeHttpUrl(lastAttr(attrs, '_product_url'))
     const artworks = order.artworks.filter(a => a.shopifyLineId === l.shopifyLineId)
@@ -260,12 +252,10 @@ export async function loadWorkspace(orderId: string): Promise<Workspace | null> 
       supplierSku: l.resolvedSupplierSku,
       supplierProduct: l.resolvedSupplierId && l.resolvedSupplierSku ? (supplierProductByKey.get(`${l.resolvedSupplierId}::${l.resolvedSupplierSku}`) ?? null) : null,
       templateUrl: l.resolvedSupplierId && l.resolvedSupplierSku ? safeHttpUrl(templateByKey.get(`${l.resolvedSupplierId}::${l.resolvedSupplierSku}`)) : null,
-      masterArtworkUrl: (l.shopifyProductId ? profileMasterByProduct.get(l.shopifyProductId) : null)
-        ?? (l.sku ? safeHttpUrl(masterBySku.get(l.sku)) : null),
-      libraryDesignLink: safeHttpUrl(entry?.designLink),
+      masterArtworkUrl: (l.shopifyProductId ? profileMasterByProduct.get(l.shopifyProductId) : null) ?? null,
       designStatus: lineDesignStatus({
         isNonProduct, previewCdnUrl: l.previewCdnUrl, designDriveLink: l.designDriveLink,
-        hasLibraryDesign: !!entry, customized: l.customized, dropship: !!l.dropship,
+        customized: l.customized, dropship: !!l.dropship,
       }),
       designDriveLink: l.designDriveLink,
       designNote: l.designNote,
@@ -355,7 +345,7 @@ async function recomputeOrderDesign(orderId: string, markedDone: boolean, reoffe
   const write = prisma.order.update({
     where: { id: orderId },
     data: {
-      designReady, pipelineStatus, designDriveLink: designReady ? (designLines[0]?.designDriveLink ?? null) : order.designDriveLink,
+      designReady, pipelineStatus, designDriveLink: designReady ? (designLines[0]?.designDriveLink ?? null) : null,
       ...(staleHandoff ? { supplierHandoffAt: null, supplierHandoffMode: null, supplierHandoffById: null } : {}),
     },
     select,

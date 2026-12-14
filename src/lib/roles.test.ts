@@ -39,7 +39,7 @@ describe('canAccess picks the feature whose configured path is the longest prefi
     expect(can('SUPPORT', '/fulfillment', dashboard)).toBe(true)
     expect(can('SUPPORT', '/finance/fulfillment', dashboard)).toBe(true)
     expect(can('SUPPORT', '/fulfillment/auto-fulfill', dashboard)).toBe(true)
-    for (const owned of ['/fulfillment/orders', '/fulfillment/crawler', '/fulfillment/clone', '/fulfillment/export', '/fulfillment/suppliers', '/fulfillment/mapping', '/fulfillment/tracking', '/fulfillment/design-library']) {
+    for (const owned of ['/fulfillment/orders', '/fulfillment/crawler', '/fulfillment/clone', '/fulfillment/export', '/fulfillment/suppliers', '/fulfillment/mapping', '/fulfillment/tracking']) {
       expect([owned, can('SUPPORT', owned, dashboard)]).toEqual([owned, false])
     }
   })
@@ -57,9 +57,7 @@ describe('canAccess picks the feature whose configured path is the longest prefi
     expect(can('SUPPORT', '/fulfillment/suppliers/s1/templates', ['fulfillment_suppliers'])).toBe(true)
     expect(can('SUPPORT', '/setup/suppliers/s1/print-templates', ['fulfillment_suppliers'])).toBe(true)
     expect(can('SUPPORT', '/setup/suppliers/s1', ['setup_store'])).toBe(false)
-    expect(can('SUPPORT', '/fulfillment/design-library', ['fulfillment_design_library'])).toBe(true)
     expect(can('SUPPORT', '/design-studio/library/fonts', ['design_tasks'])).toBe(true)
-    expect(can('SUPPORT', '/design-studio', ['fulfillment_design_library'])).toBe(false)
     expect(can('SUPPORT', '/cs/cases', ['cs'])).toBe(true)
     expect(can('SELLER', '/tools/spy-idea/ads/a1', ['tools_spy_idea'])).toBe(true)
     expect(can('SELLER', '/projects/seller-profit', ['projects'])).toBe(true)
@@ -100,7 +98,7 @@ type Account = { role: UserRole; features: FeaturePermission[]; opens: string[];
 const ACCOUNTS: Record<string, Account> = {
   'ADMIN A.H': {
     role: 'ADMIN',
-    features: ['overview', 'shopify', 'meta_billing', 'other_bills', 'fulfillment_dashboard', 'fulfillment_crawler', 'fulfillment_orders', 'fulfillment_export', 'fulfillment_suppliers', 'fulfillment_mapping', 'tools_spy_idea', 'tools_resources', 'projects', 'setup_store', 'setup_meta', 'setup_projects', 'setup_hr', 'fulfillment_tracking', 'fulfillment_design_library', 'need_to_fix', 'cs'],
+    features: ['overview', 'shopify', 'meta_billing', 'other_bills', 'fulfillment_dashboard', 'fulfillment_crawler', 'fulfillment_orders', 'fulfillment_export', 'fulfillment_suppliers', 'fulfillment_mapping', 'tools_spy_idea', 'tools_resources', 'projects', 'setup_store', 'setup_meta', 'setup_projects', 'setup_hr', 'fulfillment_tracking', 'need_to_fix', 'cs'],
     opens: ['/', '/fulfillment', '/fulfillment/orders', '/fulfillment/crawler', '/fulfillment/export', '/orders', '/orders/export', '/setup', '/setup/meta-rates', '/setup/suppliers/s1', '/cs/cases', '/task-fix'],
     closed: ['/setup/users', '/design-studio', '/marketing/niche-performance', '/tools/creative'],
   },
@@ -118,8 +116,8 @@ const ACCOUNTS: Record<string, Account> = {
   },
   'SUPPORT Huong': {
     role: 'SUPPORT',
-    features: ['design_tasks', 'fulfillment_design_library', 'cs'],
-    opens: ['/design-studio', '/design-studio/dashboard', '/fulfillment/design-library', '/cs'],
+    features: ['design_tasks', 'cs'],
+    opens: ['/design-studio', '/design-studio/dashboard', '/cs'],
     closed: ['/fulfillment', '/fulfillment/orders', '/orders/export'],
   },
   'SUPPORT Huyền': {
@@ -130,7 +128,7 @@ const ACCOUNTS: Record<string, Account> = {
   },
   'SUPPORT Trang': {
     role: 'SUPPORT',
-    features: ['other_bills', 'fulfillment_dashboard', 'fulfillment_crawler', 'fulfillment_orders', 'fulfillment_export', 'fulfillment_suppliers', 'fulfillment_mapping', 'fulfillment_tracking', 'fulfillment_design_library', 'need_to_fix', 'design_tasks', 'cs'],
+    features: ['other_bills', 'fulfillment_dashboard', 'fulfillment_crawler', 'fulfillment_orders', 'fulfillment_export', 'fulfillment_suppliers', 'fulfillment_mapping', 'fulfillment_tracking', 'need_to_fix', 'design_tasks', 'cs'],
     opens: ['/fulfillment', '/fulfillment/orders', '/fulfillment/crawler', '/fulfillment/export', '/orders', '/orders/export', '/fulfillment/suppliers/s1/templates', '/design-studio', '/finance/other-bills'],
     closed: ['/', '/projects', '/setup', '/shopify'],
   },

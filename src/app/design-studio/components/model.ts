@@ -31,8 +31,8 @@ export function isAutoNotRendered(t: Pick<TaskRow, 'readiness' | 'status' | 'has
  * A line whose product has nothing to print from: not in the library, no file yet, already mapped so its template is known.
  * Making this artwork is what feeds the library for later orders.
  */
-export function needsArtwork(t: Pick<TaskRow, 'readiness' | 'status' | 'hasPrint' | 'fromLibrary' | 'unmapped' | 'mapping'>): boolean {
-  return t.readiness === 'MANUAL' && !t.hasPrint && !t.fromLibrary && !t.unmapped && t.mapping === 'READY' && (t.status === 'NEW' || t.status === 'ASSIGNED' || t.status === 'DOING')
+export function needsArtwork(t: Pick<TaskRow, 'readiness' | 'status' | 'hasPrint' | 'unmapped' | 'mapping'>): boolean {
+  return t.readiness === 'MANUAL' && !t.hasPrint && !t.unmapped && t.mapping === 'READY' && (t.status === 'NEW' || t.status === 'ASSIGNED' || t.status === 'DOING')
 }
 
 /** One task per product that needs artwork, the first by due date, and how many open lines wait on each product. */

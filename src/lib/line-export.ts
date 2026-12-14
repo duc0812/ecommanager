@@ -142,12 +142,11 @@ export type SendGateOrder<L> = {
 /** Why a line with a supplier does not go out now: design unfinished, saved for the CSV export, or already at the supplier by a push the app never marked. */
 export type LineHold = 'DESIGN' | 'SAVED' | 'PUSHED'
 
-/** The line's task is not DONE. A line with no task, or a cancelled one, goes by its design link or the order's approval. */
+/** Only a design approved in Design Studio leaves: the line's task is DONE and gave it a link. The order's own approval or a link without a task does not count. */
 export function isDesignOpen(order: { designReady: boolean; designTasks: { shopifyLineId: string; status: string }[] }, line: DesignGateLine): boolean {
   if (line.dropship) return false
   const task = order.designTasks.find(t => t.shopifyLineId === line.shopifyLineId)
-  if (task && task.status !== 'CANCELLED') return task.status !== 'DONE' || !line.designDriveLink
-  return !line.designDriveLink && !order.designReady
+  return task?.status !== 'DONE' || !line.designDriveLink
 }
 
 export function isOrderClosed(order: { pipelineStatus: string; financialStatus: string | null; fulfillmentStatus: string | null }): boolean {

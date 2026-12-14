@@ -1,9 +1,7 @@
 import { listOrdersWithLines, type OrderFilter } from './orders'
-import { loadReadyDesignEntries } from './design-library'
 import { prisma } from '@/lib/db'
 import { estimateOrderCostAndProfit, effectiveBaseCost } from '@/lib/order-profit'
 import { productLinesOnly, isNonProductLine, lineKeysOf } from '@/lib/order-lines'
-import { matchDesignEntry } from '@/lib/design-parent'
 import { lineDesignStatus } from '@/lib/design-status'
 import { sumMetaAmountsUsdDated } from '@/lib/meta-currency'
 import { getMetaRateSchedule } from '@/lib/meta-exchange-rates'
@@ -86,14 +84,6 @@ export type OrderExportProgress = {
 export async function ordersWithComputedPL(filter: OrderFilter, opts: { tracking?: boolean } = {}): Promise<EnrichedOrder[]> {
   const orders = await listOrdersWithLines(filter)
 
-  // Build SkuDesign lookup for Non-Custom design status
-  const allSkus = Array.from(new Set(orders.flatMap(o => o.lines.map(l => l.sku).filter(Boolean) as string[])))
-  const skuDesigns = allSkus.length > 0
-    ? await prisma.skuDesign.findMany({ where: { sku: { in: allSkus } } })
-    : []
-  const skuDesignMap = new Map(skuDesigns.map(s => [s.sku, s]))
-  // Ready per-(parent × supplier) designs — powers the "Design Library" line status.
-  const designEntries = await loadReadyDesignEntries()
   const lineSupplierIds = Array.from(new Set(orders.flatMap(o => o.lines.flatMap(l => [l.resolvedSupplierId, l.exportedToSupplierId]).filter((x): x is string => !!x))))
   const lineSuppliers = lineSupplierIds.length > 0
     ? await prisma.supplier.findMany({ where: { id: { in: lineSupplierIds } }, select: { id: true, name: true } })
@@ -114,13 +104,8 @@ export async function ordersWithComputedPL(filter: OrderFilter, opts: { tracking
     const hasUnmappedSku = estimate?.hasUnmapped ?? false
     const lineKeys = lineKeysOf(o.shopifyOrderNumber, o.lines)
     const mappedLineCount = mappableLines.filter(l => l.resolvedSupplierId && effectiveBaseCost(l) != null).length
-    const orderSkus = mappableLines.map(l => l.sku).filter(Boolean) as string[]
     const designReady = o.designReady
-    const driveLink = o.designDriveLink ?? (
-      o.orderType === 'CUSTOM'
-        ? null
-        : orderSkus.length > 0 ? (skuDesignMap.get(orderSkus[0])?.driveLink ?? null) : null
-    )
+    const driveLink = o.designDriveLink ?? null
     return {
       ...o,
       lines: o.lines.map(l => ({
@@ -134,7 +119,6 @@ export async function ordersWithComputedPL(filter: OrderFilter, opts: { tracking
           isNonProduct: isNonProductLine(l),
           previewCdnUrl: l.previewCdnUrl,
           designDriveLink: l.designDriveLink,
-          hasLibraryDesign: !!matchDesignEntry(l.sku, l.resolvedSupplierId, designEntries),
           customized: l.customized,
           dropship: !!(l as any).dropship,
         }),

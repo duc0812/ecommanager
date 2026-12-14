@@ -83,13 +83,13 @@ describe('runDesignTaskSync scope', () => {
     expect((await taskOf(rejected.id))?.status).toBe('NEW')
   })
 
-  it('reaches every unsent order outside the newest 100, a library line and an unmapped one too', async () => {
+  it('reaches every unsent order outside the newest 100, a line with the link of another order and an unmapped one too', async () => {
     const library = await order({ status: 'READY_TO_PRODUCTION', placedAt: '2025-04-01', link: 'https://drive.example/lib' })
     const unmapped = await order({ status: 'PENDING_MAPPING', placedAt: '2025-04-02' })
     await prisma.orderLine.updateMany({ where: { orderId: unmapped.id }, data: { resolvedSupplierId: null } })
     const sent = await order({ status: 'EXPORTED', placedAt: '2025-04-03', link: 'https://drive.example/lib' })
     await runDesignTaskSync()
-    expect(await taskOf(library.id)).toMatchObject({ status: 'NEW', fromLibrary: true })
+    expect(await taskOf(library.id)).toMatchObject({ status: 'NEW', fromLibrary: false })
     expect(await taskOf(unmapped.id)).toMatchObject({ status: 'NEW', fromLibrary: false })
     expect(await taskOf(sent.id)).toBeNull()
   })
@@ -104,8 +104,8 @@ describe('runDesignTaskSync scope', () => {
     const s = await runDesignTaskSync()
     expect(await prisma.designTask.count()).toBeGreaterThanOrEqual(before)
     expect((await taskOf(idle.id))?.status).toBe('NEW')
-    expect((await taskOf(old.id))?.status).toBe('DONE')
-    expect(s.completed).toBeGreaterThanOrEqual(1)
+    expect((await taskOf(old.id))?.status).toBe('NEW')
+    expect(s.foreignLinks).toBeGreaterThanOrEqual(1)
     expect(s).not.toHaveProperty('pruned')
   })
 

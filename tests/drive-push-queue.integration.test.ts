@@ -301,26 +301,19 @@ describe('pushPendingArtworksToDrive', () => {
 })
 
 describe('links after a push', () => {
-  it('once every print file is in the task folder: the approved line, the design library row and the lines that took the public URL from the library get the folder link', async () => {
+  it('once every print file is in the task folder: the approved line and the lines holding its public URL get the folder link', async () => {
     const art = await local('lib.png', 'Artwork')
     const token = 'ab'.repeat(32)
     await prisma.designArtwork.update({ where: { id: art.id }, data: { publicToken: token } })
     const publicUrl = `https://pod.example.com/api/public/artwork/${token}/lib.png`
-    const other = 'https://drive.google.com/file/d/other-area/view'
     await prisma.orderLine.update({ where: { id: lineId }, data: { designDriveLink: artworkUrl(art.id) } })
     await prisma.orderLine.updateMany({ where: { orderId: OTHER_ORDER_ID }, data: { designDriveLink: publicUrl } })
-    const joined = await prisma.skuSupplierDesign.create({ data: { sku: 'DPQ-A', supplierId: SUP, designLink: `${publicUrl} | ${other}`, ready: true, source: 'STUDIO' } })
-    const untouched = await prisma.skuSupplierDesign.create({
-      data: { sku: 'DPQ-B', supplierId: SUP, designLink: `https://pod.example.com/api/public/artwork/${'cd'.repeat(32)}/lib.png`, ready: true, source: 'STUDIO' },
-    })
     await connect()
     driveMock()
 
     expect(await pushPendingArtworksToDrive({ limit: 5 })).toMatchObject({ pushed: 1 })
     expect((await prisma.orderLine.findUniqueOrThrow({ where: { id: lineId } })).designDriveLink).toBe(FOLDER_LINK)
     expect((await prisma.orderLine.findFirstOrThrow({ where: { orderId: OTHER_ORDER_ID } })).designDriveLink).toBe(FOLDER_LINK)
-    expect(await prisma.skuSupplierDesign.findUniqueOrThrow({ where: { id: joined.id } })).toMatchObject({ designLink: `${FOLDER_LINK} | ${other}`, ready: true, source: 'STUDIO' })
-    expect((await prisma.skuSupplierDesign.findUniqueOrThrow({ where: { id: untouched.id } })).designLink).toContain('/api/public/artwork/')
   })
 })
 

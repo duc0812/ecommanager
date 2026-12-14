@@ -61,7 +61,6 @@ function QueueRow({ t, selected, onSelect, waiting, showStore }: { t: TaskRow; s
         <span className="flex items-center gap-xs flex-wrap">
           <Pill tone={ready.tone} icon={ready.icon}>{readyLabel(t, ready.label)}</Pill>
           {t.dropship && <Pill tone={DROPSHIP_META.tone} icon={DROPSHIP_META.icon} title="Hàng dropship mua sẵn — không cần design">{DROPSHIP_META.label}</Pill>}
-          {t.fromLibrary && (t.status === 'NEW' || t.status === 'ASSIGNED') && <Pill tone="brand" icon="inventory_2">Thư viện</Pill>}
           {t.agent && <Pill tone="brand" icon="smart_toy" title={t.agent === 'RUNNING' ? 'Agent đang sửa' : 'Agent đang chờ'}>Agent</Pill>}
           {t.mapping === 'UNMAPPED' && <Pill tone="bad" icon="account_tree" title={t.mappingHint ? `Gợi ý: ${t.mappingHint}` : undefined}>Chưa mapping</Pill>}
           {t.mapping === 'NO_TEMPLATE' && <Pill tone="warn" icon="grid_off" title={t.unmapped ? 'Chưa có xưởng nào có template cho loại hàng này' : 'SKU xưởng chưa có template in'}>Thiếu template</Pill>}

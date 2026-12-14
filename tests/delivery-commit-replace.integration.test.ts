@@ -591,19 +591,4 @@ describe('final review fixes', () => {
     expect(l.drive.calls).not.toContain('shareAnyoneReader:dlr-late-share')
   })
 
-  it('retiring a shortcut row to a library-only file moves only the shortcut, never the library original', async () => {
-    const sku = `DLR-LIB-${++n}`
-    await prisma.skuSupplierDesign.create({ data: { sku, supplierId: fx.supplierId, designLink: 'https://drive.google.com/file/d/dlr-libfile/view?usp=drivesdk', ready: true } })
-    const l = await line({ status: 'REVIEW', arts: [{ printArea: 'Front', driveFileId: 'dlr-libfile' }, { printArea: 'Back' }] })
-    l.drive.files.get('dlr-libfile')!.parents = ['library-folder']
-    const shortcutId = await l.drive.createShortcut('dlr-libfile', l.taskFolder, 'Front.png')
-    l.drive.calls.length = 0
-    const r = await commitDelivery(l.taskKey, req(l, 'retire', { retire: [l.ids['Front v1']] }), l.drive)
-    expect(r).toMatchObject({ ok: true, warnings: [] })
-    expect(l.drive.calls).toContain(`moveFile:${shortcutId}`)
-    expect(l.drive.calls).not.toContain('moveFile:dlr-libfile')
-    expect(l.drive.calls).not.toContain('shareAnyoneReader:dlr-libfile')
-    expect(l.drive.files.get('dlr-libfile')!.parents).toEqual(['library-folder'])
-    expect((await rowsOf(l.orderId)).find(x => x.id === l.ids['Front v1'])).toMatchObject({ drivePlace: 'OLD' })
-  })
 })

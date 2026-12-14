@@ -153,17 +153,15 @@ export function formatAddOn(a: AddOnSummary): string {
   return `${a.title}${a.variantTitle ? ` [${a.variantTitle}]` : ''} x${a.qty}${a.details ? ` — ${a.details}` : ''}`
 }
 
-export type LineFamily = 'CUSTOM' | 'DUAL' | 'NON_CUSTOM'
+export type LineFamily = 'CUSTOM' | 'NON_CUSTOM'
 
-export function lineFamily(input: { customized: boolean; designType: string }): LineFamily {
-  if (input.customized) return 'CUSTOM'
-  if (input.designType === 'DUAL') return 'DUAL'
-  return 'NON_CUSTOM'
+export function lineFamily(input: { customized: boolean }): LineFamily {
+  return input.customized ? 'CUSTOM' : 'NON_CUSTOM'
 }
 
 export function reduceOrderType(
   families: LineFamily[],
-): 'NON_CUSTOM' | 'CUSTOM' | 'DUAL' | 'MIXED' | 'UNKNOWN' {
+): 'NON_CUSTOM' | 'CUSTOM' | 'MIXED' | 'UNKNOWN' {
   if (families.length === 0) return 'UNKNOWN'
   const distinct = Array.from(new Set(families))
   if (distinct.length === 1) return distinct[0]
@@ -217,7 +215,6 @@ export function buildTrelloCardContent(
   orderName: string,
   lines: Array<ClassifyLine & { variantTitle: string | null; qty: number; supplierName?: string | null; designTemplateUrl?: string | null }>,
   orderType: OrderType,
-  masterArtworkBySku?: Map<string, string | null>,
 ): { name: string; desc: string } {
   const skuLines = lines.filter(l => l.sku)
   const productLines = skuLines.filter(l => !isNonProductLine(l))
@@ -246,12 +243,10 @@ export function buildTrelloCardContent(
   }
 
   const nonCustomSections = productLines.map((l, idx) => {
-    const master = l.sku ? masterArtworkBySku?.get(l.sku) ?? null : null
     return [
       `**${idx + 1}. ${l.sku} (${orderToken}_${idx + 1})** — ${l.productTitle}${l.variantTitle ? ` / ${l.variantTitle}` : ''}`,
       l.supplierName ? `Supplier: ${l.supplierName}` : null,
       l.designTemplateUrl ? `Template: ${l.designTemplateUrl}` : null,
-      master ? `Master artwork: ${master}` : null,
       // MIXED/DUAL orders land here too — a customized line inside them still needs its input shown.
       ...customerInputLines(l),
     ].filter(Boolean).join('\n')

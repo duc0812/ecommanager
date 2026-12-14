@@ -52,7 +52,6 @@ import { POST as dsTransition } from '@/app/api/design-studio/tasks/[key]/transi
 import { POST as dsEvent } from '@/app/api/design-studio/tasks/[key]/events/route'
 import { PATCH as dsParts } from '@/app/api/design-studio/tasks/[key]/parts/route'
 import { GET as dsAutoRenderGet, POST as dsAutoRender } from '@/app/api/design-studio/tasks/[key]/auto-render/route'
-import { POST as dsRelease } from '@/app/api/design-studio/tasks/[key]/release-library/route'
 import { PUT as dsTaskArtwork } from '@/app/api/design-studio/tasks/[key]/artwork/route'
 import { PATCH as dsLine } from '@/app/api/design-studio/lines/[lineId]/route'
 import { POST as dsLineArtwork } from '@/app/api/design-studio/lines/[lineId]/artwork/route'
@@ -535,7 +534,6 @@ describe('Design Studio, one task, line, order or file at a time', () => {
       ['rename part', () => dsParts(fx.request(`${url}/parts`, 'designerA', { method: 'PATCH', body: { from: 'Front', to: 'Back' } }), p)],
       ['render read', () => dsAutoRenderGet(fx.request(`${url}/auto-render`, 'designerA'), p)],
       ['render start', () => dsAutoRender(fx.request(`${url}/auto-render`, 'designerA', { method: 'POST' }), p)],
-      ['release', () => dsRelease(fx.request(`${url}/release-library`, 'designerA', { method: 'POST' }), p)],
       ['upload', () => dsTaskArtwork(fx.request(`${url}/artwork?fileName=x.png&printArea=Front`, 'designerA', { method: 'PUT', raw: 'png-bytes', headers: { 'content-type': 'image/png' } }), p)],
     ]
     for (const [name, attempt] of attempts) expect([name, (await attempt()).status]).toEqual([name, 404])

@@ -145,8 +145,8 @@ async function makeOrder(opts: { preview?: string | null; shop?: string; disable
         }] : []),
       ] },
       designTasks: { create: [
-        { shopifyLineId: lineId, taskKey: `${code}_1`, status: 'DONE' },
-        ...(opts.otherLine ? [{ shopifyLineId: `${lineId}-b`, taskKey: `${code}_2`, status: 'DONE' }] : []),
+        { shopifyLineId: lineId, taskKey: `${code}_1`, status: 'DONE', driveFolderUrl: 'https://drive.google.com/drive/folders/abc' },
+        ...(opts.otherLine ? [{ shopifyLineId: `${lineId}-b`, taskKey: `${code}_2`, status: 'DONE', driveFolderUrl: 'https://drive.google.com/drive/folders/def' }] : []),
       ] },
     },
   })
@@ -267,6 +267,7 @@ describe('writing to the sheet', () => {
   it('a sheet line reopened for a fix and approved again is not written again: the supplier is to re-check its folder', async () => {
     const o = await makeOrder()
     await push([o.id])
+    await prisma.designTask.update({ where: { taskKey: o.key }, data: { driveFolderUrl: null } })
     expect(writes).toHaveLength(1)
     const rows = async () => (await prisma.supplierSheetWrite.findMany({ where: { orderId: o.id } })).map(w => ({ id: w.id, status: w.status, lineKey: w.lineKey, updatedAt: w.updatedAt }))
     const written = await rows()
@@ -595,6 +596,7 @@ describe('the rest of the hub with the channel on', () => {
     await editLineProduction(o.key, { supplierProductId: large.id, customName: 'Marcie', reason: 'Customer requested Large / Marcie', revision: null }, actor)
     await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE' } })
     await prisma.orderLine.updateMany({ where: { orderId: o.id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/approved-large-marcie' } })
+    await prisma.designTask.update({ where: { taskKey: o.key }, data: { driveFolderUrl: 'https://drive.google.com/drive/folders/approved-large-marcie' } })
     await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
     expect((await previewSheetPush(SUP, [o.id])).lines).toEqual([{ lineKey: o.key, supplierSku: 'EDIT-L', sku: 'GAF', size: 'L', color: '', customName: 'Marcie', blocked: false, message: null }])
     expect((await push([o.id])).results[0].status).toBe('WRITTEN')
@@ -945,7 +947,7 @@ describe('a line still in design beside a finished one', () => {
     expect((await push([o.id])).results).toEqual([])
 
     await prisma.orderLine.update({ where: { id: lines[1].id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/later', previewCdnUrl: 'https://cdn.shopify.com/s/files/later.png' } })
-    await prisma.designTask.update({ where: { taskKey: `${o.code}_2` }, data: { status: 'DONE' } })
+    await prisma.designTask.update({ where: { taskKey: `${o.code}_2` }, data: { status: 'DONE', driveFolderUrl: 'https://drive.google.com/drive/folders/later' } })
     await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
     const second = await push([o.id])
     expect(second.results).toEqual([expect.objectContaining({ lineKey: `${o.code}_2`, status: 'WRITTEN' })])
@@ -981,7 +983,7 @@ describe('a size change on a line the sheet no longer holds', () => {
         orderId: o.id, shopifyLineId: `${jacket.shopifyLineId}-socks`, productTitle: 'Jeep Hoodie', variantTitle: 'Orange / L', qty: 1, linePosition: 2, unitPrice: 20, sku: 'TN1-HOODIE-L',
         resolvedSupplierId: SUP, resolvedSupplierSku: 'JM-HOODIE', customized: false, shopifyProductType: 'AOP Product', previewCdnUrl: 'https://cdn.shopify.com/s/files/s.png', designDriveLink: 'https://drive.google.com/drive/folders/socks',
       } })
-      await prisma.designTask.create({ data: { orderId: o.id, shopifyLineId: `${jacket.shopifyLineId}-socks`, taskKey: `${o.code}_2`, status: 'DONE' } })
+      await prisma.designTask.create({ data: { orderId: o.id, shopifyLineId: `${jacket.shopifyLineId}-socks`, taskKey: `${o.code}_2`, status: 'DONE', driveFolderUrl: 'https://drive.google.com/drive/folders/socks' } })
     }
     expect((await push([o.id])).results.every(r => r.status === 'WRITTEN')).toBe(true)
     if (opts.reopen !== false) await reopenLineForFix(jacket.id, await actorOf(), { reason: 'Khách yêu cầu sửa', note: 'khách nhận 5XL' })
@@ -1005,7 +1007,7 @@ describe('a size change on a line the sheet no longer holds', () => {
     expect(await prisma.designTaskEvent.count({ where: { task: { taskKey: o.key }, message: { contains: 'không còn trong sheet' } } })).toBe(1)
 
     await prisma.orderLine.updateMany({ where: { orderId: o.id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/five' } })
-    await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE' } })
+    await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE', driveFolderUrl: 'https://drive.google.com/drive/folders/five' } })
     await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
     expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN' })])
     expect(rowOf(writes[1].rows[0].map(c => c ?? ''), 'Size')).toBe('5XL')
@@ -1040,7 +1042,7 @@ describe('a size change on a line the sheet no longer holds', () => {
     expect((await productionEditView(o.key)).editable).toBe(true)
 
     await prisma.orderLine.update({ where: { id: jacket.id }, data: { designDriveLink: 'https://drive.google.com/drive/folders/five' } })
-    await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE' } })
+    await prisma.designTask.update({ where: { taskKey: o.key }, data: { status: 'DONE', driveFolderUrl: 'https://drive.google.com/drive/folders/five' } })
     await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'READY_TO_PRODUCTION', designReady: true } })
     expect((await push([o.id])).results).toEqual([expect.objectContaining({ lineKey: o.key, status: 'WRITTEN' })])
   })

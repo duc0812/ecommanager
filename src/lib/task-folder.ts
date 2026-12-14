@@ -165,10 +165,6 @@ export async function promoteFolderLink(orderId: string, shopifyLineId: string):
   if (order) await swap(order.designDriveLink, v => prisma.order.updateMany({ where: { id: orderId, designDriveLink: order.designDriveLink }, data: { designDriveLink: v } }))
 
   if (markers.length > 0) {
-    const libraryWhere = { OR: markers.map(m => ({ designLink: { contains: m } })) }
-    for (const row of await prisma.skuSupplierDesign.findMany({ where: libraryWhere, select: { id: true, designLink: true } })) {
-      await swap(row.designLink, v => prisma.skuSupplierDesign.updateMany({ where: { id: row.id }, data: { designLink: v } }))
-    }
     const reuseWhere = { OR: markers.map(m => ({ designDriveLink: { contains: m } })) }
     for (const row of await prisma.orderLine.findMany({ where: reuseWhere, select: { id: true, designDriveLink: true } })) {
       await swap(row.designDriveLink, v => prisma.orderLine.updateMany({ where: { id: row.id }, data: { designDriveLink: v } }))

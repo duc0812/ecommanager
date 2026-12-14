@@ -8,7 +8,6 @@ import { syncStoreOrders } from '@/lib/shopify-order-sync'
 import { listTasks, loadTask, syncDesignTasks } from '@/lib/design-tasks'
 import { loadWorkspace } from '@/lib/design-studio'
 import { saveManualMapping } from '@/lib/repos/mapping'
-import { reevaluateOrdersForDesignEntry } from '@/lib/repos/design-reeval'
 import { hasUnresolvedProductLine, isNonProductLine } from '@/lib/order-lines'
 import { PIPELINE_STATUSES } from '@/lib/pipeline-status'
 import { POST as manualMappingPost } from '@/app/api/fulfillment/mapping/manual/route'
@@ -246,7 +245,7 @@ describe('Reminiso order lines', () => {
       ['_tb_design beside a filled Enter Name', tbWithName],
     ]
     for (const [label, k] of teeinblue) {
-      expect(row(k), label).toMatchObject({ readiness: 'MANUAL', hasPrint: false, fromLibrary: false, unmapped: false })
+      expect(row(k), label).toMatchObject({ readiness: 'MANUAL', hasPrint: false, unmapped: false })
       expect(isAutoNotRendered(row(k)), label).toBe(false)
       expect(needsArtwork(row(k)), label).toBe(true)
       await expect(queueRenderLine(k, ACTOR), label).rejects.toMatchObject({ status: 409, message: TEEINBLUE_REASON })
@@ -514,7 +513,7 @@ describe('Reminiso order lines', () => {
       expect(outcome(await orderRow('#REMI9041'))).toEqual({ pipelineStatus: 'READY_TO_PRODUCTION', designReady: true })
     })
 
-    it('an order in PENDING_DESIGN whose lines already carry their library design becomes ready on the save, as before and as a re-sync', async () => {
+    it('an order in PENDING_DESIGN whose lines carry the link of another order goes back to wait for its design at the next sync', async () => {
       const node = shapes.skus.node()
       await mapVariant(TOPPER_VARIANT, (await supplierProduct('REMI14-FIRST', 8)).id)
       await sync(node)
@@ -526,7 +525,7 @@ describe('Reminiso order lines', () => {
 
       expect(outcome(await orderRow('#REMI9041'))).toEqual({ pipelineStatus: 'READY_TO_PRODUCTION', designReady: true })
       await sync(node)
-      expect(outcome(await orderRow('#REMI9041'))).toEqual({ pipelineStatus: 'READY_TO_PRODUCTION', designReady: true })
+      expect(outcome(await orderRow('#REMI9041'))).toEqual({ pipelineStatus: 'PENDING_DESIGN', designReady: false })
     })
 
     it('never touches an order in a status it did not recompute before, whatever its lines', async () => {
@@ -564,16 +563,6 @@ describe('Reminiso order lines', () => {
       expect(await orderRow('#REMI9001')).toMatchObject({ pipelineStatus: 'PENDING_DESIGN', designReady: false })
     })
 
-    it('a design-library save does not move an order out of PENDING_MAPPING while a no-SKU product line is unmapped', async () => {
-      await mapVariant(TOPPER_VARIANT, (await supplierProduct('REMI14-TOPPER-6IN', 8)).id)
-      await sync(fixtureOrder('#REMI9001'))
-      expect(await statusOf('#REMI9001')).toBe('PENDING_MAPPING')
-
-      const touched = await reevaluateOrdersForDesignEntry({ sku: 'RM-TOP-TRACTOR-6IN', supplierId: SUP, matchMode: 'VARIANT' })
-
-      expect(touched).toBe(1)
-      expect(await statusOf('#REMI9001')).toBe('PENDING_MAPPING')
-    })
   })
   describe('the hidden fee product (type PPLR_HIDDEN_PRODUCT)', () => {
     // Shaped like #LIT5566: a normal product line and the personalisation app's fee line, which has no SKU and no supplier.
@@ -787,7 +776,7 @@ describe('Reminiso order lines', () => {
       expect(await prisma.designTaskEvent.count({ where: { task: { orderId: order.id }, message: { startsWith: 'Đổi mã task' } } })).toBe(0)
 
       expect((await sync(node)).errors).toEqual([])
-      expect(await syncDesignTasks(order.id)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0 })
+      expect(await syncDesignTasks(order.id)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0 })
       expect(await snapshot(order.id)).toEqual(first)
     })
 
@@ -840,7 +829,7 @@ describe('Reminiso order lines', () => {
       const { order, ids } = await legacyKeys('#REMI9062', { addOns: [1] })
       const spy = meanwhile(() => prisma.designTask.update({ where: { id: ids[3] }, data: { assigneeId: 'remi14-designer' } }))
 
-      expect(await syncDesignTasks(order.id)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0 })
+      expect(await syncDesignTasks(order.id)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0 })
       spy.mockRestore()
 
       const changed = await row(ids[3])
@@ -927,7 +916,7 @@ describe('Reminiso order lines', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
       try {
-        expect(await syncDesignTasks(order.id)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0 })
+        expect(await syncDesignTasks(order.id)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0 })
         expect(warn).toHaveBeenCalledTimes(1)
         expect(warn.mock.calls[0].join(' ')).toMatch(/#REMI9002\b.*#REMI9066\b/)
       } finally {

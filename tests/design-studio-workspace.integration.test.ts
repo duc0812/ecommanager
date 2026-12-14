@@ -84,7 +84,7 @@ describe('loadWorkspace', () => {
   it('returns null for an unknown order', async () => {
     expect(await loadWorkspace('nope')).toBeNull()
   })
-  it('joins supplier, template, master artwork and print areas per line', async () => {
+  it('joins supplier, template and print areas per line', async () => {
     const ws = await loadWorkspace(ORDER_ID)
     expect(ws?.order.shopifyOrderNumber).toBe('#DSW1')
     const [l1, l2, l3, l4] = ws!.lines
@@ -92,7 +92,7 @@ describe('loadWorkspace', () => {
     expect(l1.templateUrl).toBe('https://drive.example/template')
     expect(l1.supplierProduct).toBe('Crew Socks · L')
     expect(l2.supplierProduct).toBeNull()
-    expect(l1.masterArtworkUrl).toBe('https://drive.example/master')
+    expect(l1.masterArtworkUrl).toBeNull()
     expect(l1.personalization).toEqual([{ key: 'Custom Name', value: 'Ashley' }])
     expect(l1.printAreas).toEqual(['Front'])
     expect(l1.sourcePrintFiles[0].url).toBe('https://cdn.example/f.png')

@@ -37,14 +37,11 @@ describe('isLineCustomized', () => {
 })
 
 describe('lineFamily', () => {
-  it('customized => CUSTOM regardless of type', () => {
-    expect(lineFamily({ customized: true, designType: 'DUAL' })).toBe('CUSTOM')
-  })
-  it('DUAL type not customized => DUAL', () => {
-    expect(lineFamily({ customized: false, designType: 'DUAL' })).toBe('DUAL')
+  it('customized => CUSTOM', () => {
+    expect(lineFamily({ customized: true })).toBe('CUSTOM')
   })
   it('otherwise NON_CUSTOM', () => {
-    expect(lineFamily({ customized: false, designType: 'NON_CUSTOM' })).toBe('NON_CUSTOM')
+    expect(lineFamily({ customized: false })).toBe('NON_CUSTOM')
   })
 })
 
@@ -52,27 +49,23 @@ describe('reduceOrderType', () => {
   it('empty => UNKNOWN', () => { expect(reduceOrderType([])).toBe('UNKNOWN') })
   it('all same => that family', () => {
     expect(reduceOrderType(['NON_CUSTOM', 'NON_CUSTOM'])).toBe('NON_CUSTOM')
-    expect(reduceOrderType(['DUAL'])).toBe('DUAL')
     expect(reduceOrderType(['CUSTOM', 'CUSTOM'])).toBe('CUSTOM')
   })
   it('mixed families => MIXED', () => {
     expect(reduceOrderType(['CUSTOM', 'NON_CUSTOM'])).toBe('MIXED')
-    expect(reduceOrderType(['DUAL', 'NON_CUSTOM'])).toBe('MIXED')
   })
 })
 
 describe('buildTrelloCardContent NON_CUSTOM with supplier hints', () => {
-  it('lists supplier + template ref + master artwork per SKU', () => {
+  it('lists supplier + template ref per SKU', () => {
     const lines = [{
       sku: 'SKU1', productTitle: 'Tee', customAttributes: [], productTags: [],
       variantTitle: 'M', qty: 1, supplierName: 'Printful', designTemplateUrl: 'http://tpl/pf',
     }]
-    const master = new Map<string, string | null>([['SKU1', 'http://master/1']])
-    const { desc } = buildTrelloCardContent('#1023', lines, 'NON_CUSTOM', master)
+    const { desc } = buildTrelloCardContent('#1023', lines, 'NON_CUSTOM')
     expect(desc).toContain('SKU1')
     expect(desc).toContain('Printful')
     expect(desc).toContain('http://tpl/pf')
-    expect(desc).toContain('http://master/1')
   })
 })
 

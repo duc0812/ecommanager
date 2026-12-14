@@ -39,8 +39,6 @@ beforeAll(async () => {
       lines: { create: [{ shopifyLineId: `${P}-l1`, sku: `${code(2)}-BLACK-XL`, productTitle: 'Tee', qty: 1, linePosition: 1, unitPrice: 1 }] },
     },
   })
-  await prisma.skuSupplierDesign.create({ data: { sku: code(3), supplierId: SUPPLIER } })
-  await prisma.skuDesign.create({ data: { sku: `${code(4)}-PARENT` } })
   await prisma.artworkEntry.create({
     data: { storeId, shopifyProductId: `${P}-p1`, printTemplateId: TEMPLATE, supplierId: SUPPLIER, title: `Mug ${code(5)} Gift` },
   })
@@ -55,8 +53,6 @@ afterEach(() => {
 afterAll(async () => {
   await prisma.productProfile.deleteMany({ where: { storeId } })
   await prisma.artworkEntry.deleteMany({ where: { storeId } })
-  await prisma.skuDesign.deleteMany({ where: { sku: { startsWith: code(4) } } })
-  await prisma.skuSupplierDesign.deleteMany({ where: { supplierId: SUPPLIER } })
   await prisma.order.deleteMany({ where: { id: ORDER } })
   await prisma.cloneJob.deleteMany({ where: { storeId } })
   await prisma.printTemplate.deleteMany({ where: { id: TEMPLATE } })
@@ -104,7 +100,7 @@ describe('isCodeTaken', () => {
   const deps = { random: () => 0, shopifySkuExists: noShopify, storeIds: async () => [storeId] }
 
   it('finds a code in each table that can hold one', async () => {
-    for (let k = 1; k <= 6; k++) expect(await isCodeTaken(code(k), deps), `place ${k}`).toBe(true)
+    for (const k of [1, 2, 5, 6]) expect(await isCodeTaken(code(k), deps), `place ${k}`).toBe(true)
   })
 
   it('finds a code that a connected store already has on a variant', async () => {
@@ -139,7 +135,7 @@ describe('issueSkuCode', () => {
   it('skips codes already used in the database tables and on Shopify', async () => {
     const asked: string[] = []
     const issued = await issueSkuCode('DC', NOW, {
-      random: sequence(1, 2, 3, 4, 5, 6, 7, 8),
+      random: sequence(1, 2, 5, 6, 7, 8),
       storeIds: async () => [storeId],
       shopifySkuExists: async (_id, c) => { asked.push(c); return c === code(7) },
     })

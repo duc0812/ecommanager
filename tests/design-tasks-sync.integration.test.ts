@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { prisma } from '@/lib/db'
-import { CANCELLED_REOPEN_NOTE, REOPEN_KEPT_CLOSED, REOPEN_KEPT_SHIPPED, RESHIP_NOTE, UNSENT_KEPT, listTasks, releaseLibraryTask, reopenLineForFix, syncDesignTasks, transitionTask, type Actor } from '@/lib/design-tasks'
+import { CANCELLED_REOPEN_NOTE, REOPEN_KEPT_CLOSED, REOPEN_KEPT_SHIPPED, RESHIP_NOTE, UNSENT_KEPT, listTasks, reopenLineForFix, syncDesignTasks, transitionTask, type Actor } from '@/lib/design-tasks'
 import { LINE_FIX_REASONS } from '@/lib/line-fix'
-import { listHandoffHub } from '@/lib/supplier-handoff'
 
 const ORDER_ID = 'gid://test/Order/dt-sync-1'
 const SHOP = 'dt-sync.myshopify.com'
@@ -34,7 +33,7 @@ describe('syncDesignTasks', () => {
     expect(r.created).toBe(3)
     const tasks = await prisma.designTask.findMany({ where: { orderId: ORDER_ID }, orderBy: { taskKey: 'asc' } })
     expect(tasks.map(t => [t.taskKey, t.fromLibrary, t.supplierSnapshot])).toEqual([
-      ['DTS1_1', false, 'DT Sync Supplier'], ['DTS1_2', true, 'DT Sync Supplier'], ['DTS1_3', false, null],
+      ['DTS1_1', false, 'DT Sync Supplier'], ['DTS1_2', false, 'DT Sync Supplier'], ['DTS1_3', false, null],
     ])
     expect(tasks[0].status).toBe('NEW')
     expect(tasks[0].readiness).toBe('LOW')
@@ -63,13 +62,14 @@ describe('syncDesignTasks', () => {
     }
     await prisma.designArtwork.update({ where: { id: art.id }, data: { removedAt: new Date() } })
   })
-  it('completes an untouched NEW / ASSIGNED task when the line gained a design link elsewhere', async () => {
+  it('takes a link from elsewhere off an untouched NEW / ASSIGNED task, which still has to be made', async () => {
     await prisma.designTask.update({ where: { taskKey: 'DTS1_1' }, data: { status: 'ASSIGNED' } })
+    await prisma.orderLine.updateMany({ where: { orderId: ORDER_ID, shopifyLineId: 's1' }, data: { designDriveLink: 'https://drive.example/y' } })
     const r = await syncDesignTasks(ORDER_ID)
-    expect(r.completed).toBe(1)
+    expect(r).toMatchObject({ completed: 0, foreignLinks: 1 })
     const t = await prisma.designTask.findUnique({ where: { taskKey: 'DTS1_1' }, include: { events: true } })
-    expect(t?.status).toBe('DONE')
-    expect(t?.events.some(e => e.type === 'SYSTEM' && /outside/i.test(e.message))).toBe(true)
+    expect(t?.status).toBe('ASSIGNED')
+    expect(t?.events.some(e => e.type === 'SYSTEM' && e.message.includes('https://drive.example/y'))).toBe(true)
   })
   it('cancels tasks of a cancelled order', async () => {
     await prisma.orderLine.updateMany({ where: { orderId: ORDER_ID, shopifyLineId: 's1' }, data: { designDriveLink: null } })
@@ -101,8 +101,8 @@ describe('syncDesignTasks — factory rejection and status changes', () => {
 
   it('reopens a DONE task as REJECTED when the factory rejects the order, once', async () => {
     await syncDesignTasks(REJ_ORDER_ID)
-    await prisma.orderLine.updateMany({ where: { orderId: REJ_ORDER_ID }, data: { designDriveLink: 'https://drive.example/trello' } })
-    expect((await syncDesignTasks(REJ_ORDER_ID)).completed).toBe(1)
+    await prisma.orderLine.updateMany({ where: { orderId: REJ_ORDER_ID }, data: { designDriveLink: 'https://drive.example/own' } })
+    await prisma.designTask.update({ where: { taskKey: 'DTS2_1' }, data: { status: 'DONE', driveFolderUrl: 'https://drive.example/own' } })
     await prisma.order.update({ where: { id: REJ_ORDER_ID }, data: { pipelineStatus: 'DESIGN_REJECTED' } })
 
     const r = await syncDesignTasks(REJ_ORDER_ID)
@@ -114,7 +114,7 @@ describe('syncDesignTasks — factory rejection and status changes', () => {
     expect(t?.events.some(e => e.type === 'SYSTEM' && e.message === 'Xưởng trả file — mở lại task')).toBe(true)
 
     const again = await syncDesignTasks(REJ_ORDER_ID)
-    expect(again).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0 })
+    expect(again).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0 })
     expect((await prisma.designTask.findUnique({ where: { taskKey: 'DTS2_1' } }))?.status).toBe('REJECTED')
   })
 
@@ -226,7 +226,7 @@ describe('a task a person reopened is never cancelled by the sync (owner 11/20/2
   it('"Mở lại để sửa" then the order ships: the task stays open with one note, and later syncs add nothing', async () => {
     await reopenLineForFix(await lineOf(KEEP_IDS.shipped), LEAD, { reason, note: 'khách nhận áo in lệch — ship lại' })
     await prisma.order.update({ where: { id: KEEP_IDS.shipped }, data: { pipelineStatus: 'FULFILLED', fulfillmentStatus: 'fulfilled' } })
-    expect(await syncDesignTasks(KEEP_IDS.shipped)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0 })
+    expect(await syncDesignTasks(KEEP_IDS.shipped)).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0 })
     let t = await taskOf('DTK1_1')
     expect(t.status).toBe('REJECTED')
     expect(JSON.parse(t.rejectReasons!)).toEqual([reason])
@@ -290,22 +290,6 @@ describe('every line of an order not sent yet gets a task (owner 11/05/2026)', (
   const task = () => prisma.designTask.findFirst({ where: { orderId: ID } })
   afterAll(async () => { await prisma.order.deleteMany({ where: { id: ID } }) })
 
-  it('flags a library line, and leaves it open for the scan: it does not close itself on the next sync', async () => {
-    await makeOrder('READY_TO_PRODUCTION', { resolvedSupplierId: SUP, designDriveLink: 'https://drive.google.com/drive/folders/lib' })
-    expect((await syncDesignTasks(ID)).created).toBe(1)
-    expect(await task()).toMatchObject({ status: 'NEW', fromLibrary: true, kpi: 0, dueAt: null, taskKey: 'DTE1_1' })
-    expect((await syncDesignTasks(ID)).completed).toBe(0)
-    expect((await task())?.status).toBe('NEW')
-  })
-
-  it('closes a flagged task once the line was sent another way', async () => {
-    await makeOrder('READY_TO_PRODUCTION', { resolvedSupplierId: SUP, designDriveLink: 'https://drive.google.com/drive/folders/lib' })
-    await syncDesignTasks(ID)
-    await prisma.orderLine.updateMany({ where: { orderId: ID }, data: { exportedAt: new Date(), exportedToSupplierId: SUP } })
-    expect((await syncDesignTasks(ID)).completed).toBe(1)
-    expect((await task())?.status).toBe('DONE')
-  })
-
   it('makes a task for an unmapped line, with no supplier', async () => {
     await makeOrder('PENDING_MAPPING', { resolvedSupplierId: null, customized: true })
     expect((await syncDesignTasks(ID)).created).toBe(1)
@@ -338,45 +322,6 @@ describe('every line of an order not sent yet gets a task (owner 11/05/2026)', (
     expect((await syncDesignTasks(ID)).created).toBe(0)
   })
 
-  describe('Chuyển sang sản xuất', () => {
-    const admin = { id: 'u-admin', name: 'Admin', role: 'ADMIN', permissions: [] }
-    const LINK = 'https://drive.google.com/drive/folders/lib'
-
-    it('closes the flagged task, keeps the link, and the order reaches the hub', async () => {
-      await makeOrder('READY_TO_PRODUCTION', { resolvedSupplierId: SUP, designDriveLink: LINK })
-      await prisma.order.update({ where: { id: ID }, data: { designReady: true } })
-      await syncDesignTasks(ID)
-      expect((await listHandoffHub({ q: '#DTE1' })).pending).toEqual([])
-      const r = await releaseLibraryTask('DTE1_1', admin as any)
-      expect(r.task.status).toBe('DONE')
-      expect((await prisma.orderLine.findFirstOrThrow({ where: { orderId: ID } })).designDriveLink).toBe(LINK)
-      expect((await listHandoffHub({ q: '#DTE1' })).pending.map(c => c.order.id)).toEqual([ID])
-      expect((await syncDesignTasks(ID)).created).toBe(0)
-      expect((await task())?.status).toBe('DONE')
-    })
-
-    it('refuses without the right to approve', async () => {
-      await makeOrder('READY_TO_PRODUCTION', { resolvedSupplierId: SUP, designDriveLink: LINK })
-      await syncDesignTasks(ID)
-      await expect(releaseLibraryTask('DTE1_1', { id: 'u', name: 'U', role: 'SUPPORT', permissions: [] } as any)).rejects.toThrow('được duyệt')
-      expect((await task())?.status).toBe('NEW')
-    })
-
-    it('refuses a task with no flag, and one not waiting any more', async () => {
-      await makeOrder('PENDING_DESIGN', { resolvedSupplierId: SUP })
-      await syncDesignTasks(ID)
-      await expect(releaseLibraryTask('DTE1_1', admin as any)).rejects.toThrow('chờ quét')
-      await prisma.designTask.updateMany({ where: { orderId: ID }, data: { fromLibrary: true, status: 'REVIEW' } })
-      await expect(releaseLibraryTask('DTE1_1', admin as any)).rejects.toThrow('chờ quét')
-    })
-
-    it('refuses an unmapped line', async () => {
-      await makeOrder('PENDING_MAPPING', { resolvedSupplierId: null, designDriveLink: LINK })
-      await syncDesignTasks(ID)
-      await expect(releaseLibraryTask('DTE1_1', admin as any)).rejects.toThrow('chưa mapping')
-    })
-  })
-
   it('a task row says whether a print file is on it', async () => {
     await makeOrder('PENDING_DESIGN', { resolvedSupplierId: SUP })
     await syncDesignTasks(ID)
@@ -388,11 +333,4 @@ describe('every line of an order not sent yet gets a task (owner 11/05/2026)', (
     expect((await row()).hasPrint).toBe(false)
   })
 
-  it('still closes a task of a line given a link by hand', async () => {
-    await makeOrder('PENDING_DESIGN', { resolvedSupplierId: SUP })
-    await syncDesignTasks(ID)
-    await prisma.orderLine.updateMany({ where: { orderId: ID }, data: { designDriveLink: 'https://drive.google.com/drive/folders/hand' } })
-    expect((await syncDesignTasks(ID)).completed).toBe(1)
-    expect((await task())?.status).toBe('DONE')
-  })
 })

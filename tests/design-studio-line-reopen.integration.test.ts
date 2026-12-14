@@ -694,7 +694,7 @@ describe('the order-level factory return (order set to DESIGN_REJECTED) is uncha
 
 describe('"Sửa & gửi lại" on a task whose line was not sent', () => {
   it('works as before: no form, the task goes to DOING and the line waits for its new design', async () => {
-    const o = await sentOrder({ status: 'READY_TO_PRODUCTION', exported: false })
+    const o = await sentOrder({ status: 'READY_TO_PRODUCTION', exported: false, task2: 'DONE' })
     expect((await loadTask(o.key1))!.reopensSentLine).toBe(false)
     const res = await transitionReq(o.key1, 'des', { to: 'DOING' })
     expect(res.status).toBe(200)

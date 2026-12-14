@@ -23,6 +23,8 @@ const COLUMNS = [
   { header: 'Back', source: 'line.designArea:back' },
 ]
 
+const OWN_FOLDER = 'https://drive.google.com/drive/folders/exl-own'
+
 type Art = { area: string; version?: number; drive?: string | null; removed?: boolean; kind?: 'PRINT' | 'MOCKUP'; place?: string; at?: string }
 
 async function makeOrder(opts: {
@@ -193,8 +195,8 @@ describe('supplier CSV design links', () => {
     })
     const local = await makeOrder({ preview, arts: [{ area: 'Artwork' }, { area: 'Look', kind: 'MOCKUP' }] })
     const fromPreview = await makeOrder({ preview, image, arts: [{ area: 'Artwork' }] })
-    const fromImage = await makeOrder({ image, link: 'https://drive.google.com/file/d/from-trello/view', task: null })
-    const none = await makeOrder({ link: 'https://drive.google.com/file/d/from-trello/view', task: null })
+    const fromImage = await makeOrder({ image, link: OWN_FOLDER, folder: OWN_FOLDER })
+    const none = await makeOrder({ link: OWN_FOLDER, folder: OWN_FOLDER })
 
     const { status, body } = await run({ templateId: tmpl.id })
     expect(status).toBe(200)
@@ -217,13 +219,14 @@ describe('supplier CSV design links', () => {
     expect(rowsOf(waiting.body.csv)[onDrive.number].Mockup).toBe(newest)
   })
 
-  it('leaves Trello, library and manual links untouched, even when the line also has Studio files', async () => {
-    const trello = 'https://drive.google.com/file/d/from-trello/view'
-    const plain = await makeOrder({ link: trello, task: null })
-    const mixed = await makeOrder({ link: trello, arts: [{ area: 'Artwork' }] })
-    const rows = rowsOf((await run()).body.csv)
-    expect(rows[plain.number]).toMatchObject({ Design: trello, All: trello, Front: '', Back: '' })
-    expect(rows[mixed.number].Design).toBe(trello)
+  it('refuses a link that is not a file of the line, with or without Studio files', async () => {
+    const other = 'https://drive.google.com/file/d/from-trello/view'
+    const plain = await makeOrder({ link: other })
+    const mixed = await makeOrder({ link: other, arts: [{ area: 'Artwork' }] })
+    const { status, body } = await run()
+    expect(status).toBe(400)
+    expect(body.orders.sort()).toEqual([plain.number, mixed.number].sort())
+    expect(body.error).toContain('không phải file của chính dòng')
   })
 
   it.each(['http://localhost:3002', ''])('400 listing the orders when NEXT_PUBLIC_APP_URL is %j and a LOCAL link is needed', async (value) => {
@@ -253,7 +256,7 @@ describe('supplier CSV design links', () => {
 
   it('a line whose task is open waits, without failing the export of the rest', async () => {
     const open = await makeOrder({ arts: [{ area: 'Artwork' }], task: 'REJECTED', status: 'DESIGN_REJECTED' })
-    const fine = await makeOrder({ link: 'https://drive.google.com/file/d/exl-fine/view', task: null })
+    const fine = await makeOrder({ link: 'https://drive.google.com/file/d/exl-fine/view', arts: [{ area: 'Artwork', drive: 'https://drive.google.com/file/d/exl-fine/view' }] })
     const { status, body } = await run()
     expect(status).toBe(200)
     expect(rowsOf(body.csv)[open.number]).toBeUndefined()
@@ -275,7 +278,7 @@ describe('supplier CSV design links', () => {
     expect(body.orders).toEqual([o.number])
   })
 
-  it('the order-level link: translated for its own column, ignored when stale and no line falls back to it', async () => {
+  it('the order-level link: translated for its own column, and taken from the lines, never from a stale order link', async () => {
     const o = await makeOrder({ arts: [{ area: 'Artwork' }] })
     await prisma.order.update({ where: { id: o.id }, data: { designDriveLink: `/api/design-studio/file/${o.artworkIds[0]}` } })
     const perOrder = await prisma.csvTemplate.create({ data: { supplierId: SUP, name: 'per-order', rowMode: 'PER_ORDER',
@@ -284,13 +287,13 @@ describe('supplier CSV design links', () => {
     expect(first.status).toBe(200)
     expect(rowsOf(first.body.csv)[o.number].Design).toMatch(new RegExp(`^${BASE}/api/public/artwork/[0-9a-f]{64}/artwork-v1\\.png$`))
 
-    const stale = await makeOrder({ link: 'https://drive.google.com/file/d/line-link/view', task: null, orderLink: '/api/design-studio/file/gone' })
-    const lines = await run()
-    expect(lines.status).toBe(200)
-    expect(rowsOf(lines.body.csv)[stale.number].Design).toBe('https://drive.google.com/file/d/line-link/view')
-    const orderCol = await run({ templateId: perOrder.id })
-    expect(orderCol.status).toBe(400)
-    expect(orderCol.body.orders).toEqual([stale.number])
+    const line = 'https://drive.google.com/file/d/line-link/view'
+    const stale = await makeOrder({ arts: [{ area: 'Artwork', drive: line }], link: line, orderLink: '/api/design-studio/file/gone' })
+    for (const t of [templateId, perOrder.id]) {
+      const r = await run({ templateId: t })
+      expect(r.status).toBe(200)
+      expect(rowsOf(r.body.csv)[stale.number].Design).toBe(line)
+    }
   })
 
   it('a template without a design column exports whatever the base URL is', async () => {

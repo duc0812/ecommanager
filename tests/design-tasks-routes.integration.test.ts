@@ -300,7 +300,7 @@ describe('POST /api/design-studio/tasks/sync', () => {
     const res = await postSync(req)
     expect(res.status).toBe(200)
     const body = await res.json()
-    expect(body).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, orders: 1 })
+    expect(body).toEqual({ created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0, orders: 1 })
   })
 
   it('iterates every PENDING_DESIGN/DESIGN_REJECTED order when no id is given', async () => {
@@ -329,8 +329,9 @@ describe('POST /api/design-studio/tasks/sync', () => {
     expect((await prisma.designTask.findUnique({ where: { taskKey: 'DTR2_1' } }))?.status).toBe('NEW')
     const req = await cookieReq('http://x/api/design-studio/tasks/sync', adminToken, { method: 'POST', body: JSON.stringify({}) })
     const body = await (await postSync(req)).json()
-    expect(body.completed).toBeGreaterThanOrEqual(1)
-    expect((await prisma.designTask.findUnique({ where: { taskKey: 'DTR2_1' } }))?.status).toBe('DONE')
+    expect(body.foreignLinks).toBeGreaterThanOrEqual(1)
+    expect((await prisma.designTask.findUnique({ where: { taskKey: 'DTR2_1' } }))?.status).toBe('NEW')
+    expect((await prisma.orderLine.findFirstOrThrow({ where: { orderId: DONE_ORDER_ID } })).designDriveLink).toBeNull()
   })
 })
 

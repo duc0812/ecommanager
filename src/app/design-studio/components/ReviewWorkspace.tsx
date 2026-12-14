@@ -93,7 +93,6 @@ function ReviewHeader({ detail, verdict, position, busy, refreshing, onApprove, 
 
   const links: { href: string; label: string; icon: string; internal?: boolean }[] = [
     ...(detail.profileRouteKey ? [{ href: productPageUrl(detail.profileRouteKey), label: 'Mở trang sản phẩm (mapping · artwork)', icon: 'inventory_2', internal: true }] : []),
-    ...(line.libraryDesignLink ? [{ href: line.libraryDesignLink, label: 'Design Library', icon: 'photo_library' }] : []),
     ...(line.customizedUrl ? [{ href: line.customizedUrl, label: 'Customized URL', icon: 'link' }] : []),
     ...(detail.driveFolder ? [{ href: detail.driveFolder.url, label: 'Thư mục Drive của task', icon: 'folder_open' }] : []),
   ]

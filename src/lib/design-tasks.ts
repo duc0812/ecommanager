@@ -25,8 +25,7 @@ import { ACTIVE_PUSH_STATUSES, activePushByOrder, carriedShopifyLineIds } from '
 import type { HandoffPush } from '@/lib/handoff-shared'
 import { autoRenderEligibility, hasTeeinblueDesign } from '@/lib/artwork-render-eligibility'
 import { autoFromLocalLibrary } from '@/lib/flat-text-coverage'
-import { APP_FILE_PREFIX, DESIGN_LINK_SEPARATOR, isAppFileLink } from '@/lib/design-links'
-import { saveStudioDesignToLibrary } from '@/lib/studio-library'
+import { DESIGN_LINK_SEPARATOR, isAppFileLink, isOwnDesignLink } from '@/lib/design-links'
 import { MISSING_AREAS_PREFIX, currentFiles, missingPrintAreas, outdatedParts, printFilesReady } from '@/lib/task-files'
 import { exportedSupplierOf, isLineExported, type ExportTrackedLine, type ExportTrackedOrder } from '@/lib/line-export'
 import { AGENT_USER_EMAIL } from '@/lib/design-agent/agent-user'
@@ -142,12 +141,10 @@ export async function readinessForLine(line: ReadinessLine, storeId: string, ord
 }
 
 const READINESS_REFRESH: TaskStatus[] = ['NEW', 'ASSIGNED', 'DOING', 'REJECTED']
-/** A link from outside the studio closes a task only while nobody has started on it. */
+/** A line its supplier already has closes its task only while nobody has started on it. */
 const AUTO_COMPLETE_FROM: TaskStatus[] = ['NEW', 'ASSIGNED']
-const STUDIO_MOVED: TaskStatus[] = ['DOING', 'REVIEW', 'REJECTED', 'DONE']
-/** Orders not sent yet. Only these get a task for a library or unmapped line, so turning that on does not add tasks to old orders. */
+/** Orders not sent yet. Only these get a task for a linked or unmapped line, so turning that on does not add tasks to old orders. */
 const TASK_FOR_EVERY_LINE: string[] = ['PENDING_DESIGN', 'PENDING_MAPPING', 'READY_TO_PRODUCTION']
-const HUMAN_MOVE_EVENTS = ['STATUS', 'REJECT']
 
 /** A reopen made by a person: "Mở lại để sửa" with its reason, the old control's STATUS line, or a cancelled task opened again. The Agent's own reopens do not count. */
 function isPersonReopen(e: { type: string; message: string; actorId: string | null }, agentId: string | null): boolean {
@@ -210,22 +207,6 @@ export async function logAutoMockup(orderId: string, shopifyLineId: string, mess
   }
 }
 
-/**
- * Lines Design Studio owns (by shopifyLineId): a file was uploaded, or a person moved the task to DOING / REVIEW / REJECTED / DONE.
- * A Trello or library link must not overwrite them. A system move (factory reopen, done outside) does not count.
- */
-export async function studioOwnedLines(orderId: string): Promise<Set<string>> {
-  const [withArtwork, moved] = await Promise.all([
-    linesWithArtwork(orderId),
-    prisma.designTask.findMany({
-      where: { orderId, status: { in: STUDIO_MOVED }, events: { some: { actorId: { not: null }, type: { in: HUMAN_MOVE_EVENTS } } } },
-      select: { shopifyLineId: true },
-    }),
-  ])
-  for (const t of moved) withArtwork.add(t.shopifyLineId)
-  return withArtwork
-}
-
 /** SLA runs from the order date; a task created after that deadline (backlog, late mapping) gets a full SLA from now instead of being born overdue. */
 export function dueForNewTask(placedAt: Date, slaHours: number, now = Date.now()): Date {
   const fromOrder = placedAt.getTime() + slaHours * 3600_000
@@ -235,7 +216,7 @@ export function dueForNewTask(placedAt: Date, slaHours: number, now = Date.now()
 export const SHIPPED_WITHOUT_FILE_REASON = 'Đơn đã fulfilled nhưng dòng chưa có file'
 export const SHIPPED_WITHOUT_FILE_NOTE = 'Shopify đã báo giao cả đơn nhưng dòng này chưa có file in. Kiểm tra với xưởng xem sản phẩm đã được làm chưa.'
 
-export type SyncResult = { created: number; cancelled: number; completed: number; reopened: number }
+export type SyncResult = { created: number; cancelled: number; completed: number; reopened: number; foreignLinks: number }
 
 function isClosedOrder(o: { pipelineStatus: string }): boolean {
   return ['CANCELLED', 'REFUNDED'].includes(o.pipelineStatus)
@@ -336,9 +317,46 @@ async function followLineKeys(
   })
 }
 
+const SENT_WITHOUT_STUDIO_FILE = 'Dòng đã gửi xưởng, file không nằm trong studio'
+
+async function hasLivePush(orderId: string, supplierId: string | null): Promise<boolean> {
+  if (!supplierId) return false
+  return (await prisma.supplierOrderPush.count({ where: { orderId, supplierId, status: { in: ACTIVE_PUSH_STATUSES } } })) > 0
+}
+
+/**
+ * A line not sent yet keeps only a link to its own files. The removed Design Library and the Trello sync left links of other
+ * orders on lines (LIT7072_1 went out with the files of LIT6953_1): the link is taken off and the line goes through its task.
+ * An approved line gets the link of the files that were approved; without any it is not approved.
+ */
+async function dropForeignLink(
+  line: { id: string; orderId: string; shopifyLineId: string; designDriveLink: string | null },
+  task: { id: string; status: string; fromLibrary: boolean; driveFolderUrl: string | null } | null,
+  kpi: number, placedAt: Date, slaHours: number,
+): Promise<boolean> {
+  const files = await prisma.designArtwork.findMany({
+    where: { orderId: line.orderId, shopifyLineId: line.shopifyLineId },
+    select: { id: true, kind: true, removedAt: true, driveWebViewLink: true, publicToken: true },
+  })
+  if (isOwnDesignLink(line.designDriveLink, files, task?.driveFolderUrl)) return false
+  const hasPrint = files.some(a => a.kind === 'PRINT' && !a.removedAt)
+  const approved = task?.status === 'DONE' && hasPrint
+  await updateLine(line.id, { done: approved })
+  if (task) {
+    const untouched = task.fromLibrary && !hasPrint
+    await prisma.designTask.update({ where: { id: task.id }, data: {
+      fromLibrary: false,
+      ...(task.status === 'DONE' && !hasPrint ? { status: 'NEW' } : {}),
+      ...(untouched ? { kpi, slaHours, dueAt: dueForNewTask(placedAt, slaHours) } : {}),
+      events: { create: { type: 'SYSTEM', message: `Gỡ link design của đơn khác khỏi dòng này (${line.designDriveLink}) — xưởng chỉ nhận file đã duyệt trong Design Studio` } },
+    } })
+  }
+  return true
+}
+
 export async function syncDesignTasks(orderId: string): Promise<SyncResult> {
   const order = await prisma.order.findUnique({ where: { id: orderId }, include: { lines: true, designTasks: true } })
-  if (!order) return { created: 0, cancelled: 0, completed: 0, reopened: 0 }
+  if (!order) return { created: 0, cancelled: 0, completed: 0, reopened: 0, foreignLinks: 0 }
   const settings = await getDesignSettings()
   const supplierIds = Array.from(new Set(order.lines.map(l => l.resolvedSupplierId).filter(Boolean) as string[]))
   const suppliers = supplierIds.length ? await prisma.supplier.findMany({ where: { id: { in: supplierIds } }, select: { id: true, name: true } }) : []
@@ -346,7 +364,7 @@ export async function syncDesignTasks(orderId: string): Promise<SyncResult> {
   const orderClosed = isClosedOrder(order)
   const orderShipped = isShippedOrder(order)
   const factoryRejected = order.pipelineStatus === 'DESIGN_REJECTED'
-  let created = 0, cancelled = 0, completed = 0, reopened = 0
+  let created = 0, cancelled = 0, completed = 0, reopened = 0, foreignLinks = 0
   const withArtwork = await linesWithArtwork(orderId)
   const keys = lineKeysOf(order.shopifyOrderNumber, order.lines)
   // The key sweep never fails the rest of the sync: whatever it could not do waits for the next one.
@@ -409,31 +427,17 @@ export async function syncDesignTasks(orderId: string): Promise<SyncResult> {
       continue
     }
     if (line.designDriveLink) {
-      if (existing && outsourced.has(existing.id)) continue
-      if (existing?.fromLibrary) {
-        // Someone sent the line before the scan ran: there is nothing left to attach for.
-        if (line.exportedAt && AUTO_COMPLETE_FROM.includes(existing.status as TaskStatus)) {
-          await prisma.designTask.update({ where: { id: existing.id }, data: { status: 'DONE', events: { create: { type: 'SYSTEM', message: 'Dòng đã gửi xưởng trước khi quét thư viện' } } } })
+      if (await lineWentToSupplier(order, line) || await hasLivePush(orderId, line.resolvedSupplierId)) {
+        if (existing && !outsourced.has(existing.id) && AUTO_COMPLETE_FROM.includes(existing.status as TaskStatus) && !withArtwork.has(line.shopifyLineId) && !reopenedByFactory(existing)) {
+          await prisma.designTask.update({ where: { id: existing.id }, data: { status: 'DONE', events: { create: { type: 'SYSTEM', message: SENT_WITHOUT_STUDIO_FILE } } } })
           completed++
         }
-        continue
-      }
-      if (!existing && !factoryRejected && everyLine && !line.exportedAt) {
-        const slaHours = settings.slaNonCustomHours
-        await prisma.designTask.create({ data: {
-          orderId, shopifyLineId: line.shopifyLineId, taskKey: keys.get(line.shopifyLineId)!, status: 'NEW', fromLibrary: true, kpi: 0, slaHours, dueAt: null,
-          readiness: await readinessForLine(line, order.storeId, order.shopifyOrderNumber),
-          supplierSnapshot: line.resolvedSupplierId ? (supplierName.get(line.resolvedSupplierId) ?? null) : null,
-          events: { create: { type: 'SYSTEM', message: 'Có sẵn trong thư viện — chờ quét để gắn bản in' } },
-        } })
-        created++
-        continue
-      }
-      if (existing && AUTO_COMPLETE_FROM.includes(existing.status as TaskStatus) && !withArtwork.has(line.shopifyLineId) && !reopenedByFactory(existing)) {
-        await prisma.designTask.update({ where: { id: existing.id }, data: { status: 'DONE', events: { create: { type: 'SYSTEM', message: 'Design có từ ngoài studio (Trello / Library) — task done outside' } } } })
-        completed++
-      }
-      if (!factoryRejected) continue
+        if (!factoryRejected) continue
+      } else if (factoryRejected) {
+        // Returned by its supplier with no task yet: the task is made below as REJECTED, and its approval replaces the link.
+      } else if (existing || everyLine) {
+        if (await dropForeignLink(line, existing ?? null, kpiForProductType(settings, line.shopifyProductType), order.placedAt, line.customized ? settings.slaCustomHours : settings.slaNonCustomHours)) foreignLinks++
+      } else continue
     }
     if (existing) {
       if (READINESS_REFRESH.includes(existing.status as TaskStatus)) {
@@ -457,7 +461,7 @@ export async function syncDesignTasks(orderId: string): Promise<SyncResult> {
     } })
     created++
   }
-  return { created, cancelled, completed, reopened }
+  return { created, cancelled, completed, reopened, foreignLinks }
 }
 
 export async function syncDesignTasksCounted(orderIds: string[]): Promise<{ tasksTouched: number; errors: string[] }> {
@@ -504,8 +508,6 @@ export type TaskRow = {
   supplierName: string | null; customized: boolean; storeName: string
   /** Dropship line (bought ready-made): its task is CANCELLED by the sync and shown as "Dropship", not as cancelled. */
   dropship: boolean
-  /** Waiting for the local scan of the NAS library to attach its print. */
-  fromLibrary: boolean
   /** No supplier yet: mapping comes first. */
   unmapped: boolean
   /** Supplier set-up of the line: READY (supplier + template), UNMAPPED (a templated supplier is known for its type), NO_TEMPLATE. */
@@ -552,27 +554,6 @@ function parseRejectReasons(json: string | null): string[] {
     const parsed = JSON.parse(json)
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
   } catch { return [] }
-}
-
-/**
- * "Chuyển sang sản xuất" on a flagged task: no scan needed, the line goes to the hub with the library link it already has.
- * The link stays as it is, nothing is attached and nothing is saved to the library.
- */
-export async function releaseLibraryTask(taskKey: string, actor: Actor) {
-  const task = await prisma.designTask.findUnique({ where: { taskKey } })
-  if (!task) throw new Error('Task not found')
-  if (!canApproveDesign(actor.role, actor.permissions, (await getDesignSettings()).designerCanApprove)) throw new Error('Chỉ người được duyệt design mới chuyển sang sản xuất')
-  if (!task.fromLibrary || !AUTO_COMPLETE_FROM.includes(task.status as TaskStatus)) throw new Error('Task này không ở trạng thái chờ quét thư viện')
-  const line = await prisma.orderLine.findFirst({ where: { orderId: task.orderId, shopifyLineId: task.shopifyLineId } })
-  if (!line?.designDriveLink) throw new Error('Dòng này chưa có link thư viện')
-  if (!line.resolvedSupplierId) throw new Error('Dòng này chưa mapping xưởng — map xong mới chuyển sang sản xuất')
-  const updated = await prisma.designTask.update({
-    where: { id: task.id },
-    data: { status: 'DONE', events: { create: { type: 'STATUS', message: 'Chuyển sang sản xuất bằng link thư viện, không chờ quét', actorId: actor.id } } },
-  })
-  const row = await rowFor(updated.taskKey)
-  if (!row) throw new Error('Task row not found after update')
-  return { task: row }
 }
 
 export class LineFixError extends Error {
@@ -894,38 +875,23 @@ async function transitionTaskUnlocked(taskKey: string, actor: Actor, input: Tran
       if (!files.length || slots.some(s => !files.some(f => f.printArea === s && f.outsourceTemplateVersion === a.templateVersion))) throw new Error('Bản nộp outsource chưa đủ file cho lần giao hiện tại')
     }
     const current = await prisma.order.findUniqueOrThrow({ where: { id: task.orderId }, select: { id: true, designReady: true, pipelineStatus: true } })
-    const externalLink = !!line.designDriveLink && !line.designDriveLink.startsWith(APP_FILE_PREFIX) && line.designDriveLink !== task.driveFolderUrl
-      && !(await prisma.designArtwork.findFirst({ where: { orderId: line.orderId, shopifyLineId: line.shopifyLineId, driveWebViewLink: line.designDriveLink }, select: { id: true } }))
-    if (externalLink && !task.outsource?.active && current.pipelineStatus !== 'DESIGN_REJECTED' && !reopenedByFactory(task)) {
-      events.splice(0, events.length, ...events.filter(e => e.type !== 'STATUS'), { type: 'SYSTEM', message: 'Design đã có từ ngoài studio — giữ link hiện tại', actorId: actor.id })
-      order = current
-    } else {
-      const files = await prisma.designArtwork.findMany({ where: { orderId: line.orderId, shopifyLineId: line.shopifyLineId, removedAt: null }, select: { kind: true, printArea: true, version: true } })
-      const template = templateViewFor(await templateForLine(line), files)
-      const slots = requiredSlotsFor(template)
-      // A leader may approve a set that does not follow the template's areas (pieces for a one-sheet template, one sleeve
-      // for both); such a set is not saved to the library, so a later order of the SKU does not reuse it unseen.
-      const missing = missingPrintAreas(files, slots)
-      const accepted = missing.length > 0 && input.acceptMissingAreas === true && canApprove
-      if (missing.length > 0 && !accepted) throw new Error(`${MISSING_AREAS_PREFIX}${missing.join(', ')}`)
-      const delivery = current.pipelineStatus === 'DESIGN_REJECTED' ? null : await fixDelivery(task.id, line.id)
-      order = (await updateLine(line.id, { done: true, requiredAreas: accepted ? [] : slots, reofferLine: delivery?.kind === 'API' }))?.order ?? null
-      if (delivery?.kind === 'LINK') {
-        notice = supplierLinkMessage(supplierLinkKind(delivery.held, task.driveFolderUrl), delivery.supplierName)
-        events.push({ type: SUPPLIER_RECHECK, message: notice, actorId: null })
-      }
-      if (delivery) groupNotice = supplierFixNoticeText(task.taskKey, delivery.supplierName, delivery.kind, delivery.reship === true)
-      data.rejectReasons = null; data.rejectNote = null
-      if (accepted) {
-        events.push({ type: 'SYSTEM', message: `Duyệt khi chưa có file cho vùng: ${missing.join(', ')} — không lưu vào Design Library`, actorId: actor.id })
-      } else {
-        // The approval stands even when the library cannot be written; the reason is logged on the task.
-        const library = await saveStudioDesignToLibrary(line, slots)
-          .catch((e: any) => ({ saved: false, designLink: null, note: `Chưa lưu vào Design Library: ${e?.message ?? e}` }))
-        if (library.saved) events.push({ type: 'SYSTEM', message: `Đã lưu design vào Design Library cho SKU ${line.sku} — đơn sau cùng SKU dùng lại`, actorId: actor.id })
-        else if (library.note) events.push({ type: 'SYSTEM', message: library.note, actorId: actor.id })
-      }
+    // What was approved is what the supplier gets: the line's link is always replaced by its own files.
+    const files = await prisma.designArtwork.findMany({ where: { orderId: line.orderId, shopifyLineId: line.shopifyLineId, removedAt: null }, select: { kind: true, printArea: true, version: true } })
+    const template = templateViewFor(await templateForLine(line), files)
+    const slots = requiredSlotsFor(template)
+    // A leader may approve a set that does not follow the template's areas (pieces for a one-sheet template, one sleeve for both).
+    const missing = missingPrintAreas(files, slots)
+    const accepted = missing.length > 0 && input.acceptMissingAreas === true && canApprove
+    if (missing.length > 0 && !accepted) throw new Error(`${MISSING_AREAS_PREFIX}${missing.join(', ')}`)
+    const delivery = current.pipelineStatus === 'DESIGN_REJECTED' ? null : await fixDelivery(task.id, line.id)
+    order = (await updateLine(line.id, { done: true, requiredAreas: accepted ? [] : slots, reofferLine: delivery?.kind === 'API' }))?.order ?? null
+    if (delivery?.kind === 'LINK') {
+      notice = supplierLinkMessage(supplierLinkKind(delivery.held, task.driveFolderUrl), delivery.supplierName)
+      events.push({ type: SUPPLIER_RECHECK, message: notice, actorId: null })
     }
+    if (delivery) groupNotice = supplierFixNoticeText(task.taskKey, delivery.supplierName, delivery.kind, delivery.reship === true)
+    data.rejectReasons = null; data.rejectNote = null
+    if (accepted) events.push({ type: 'SYSTEM', message: `Duyệt khi chưa có file cho vùng: ${missing.join(', ')}`, actorId: actor.id })
   }
   if (from === 'DONE' && input.to === 'DOING') order = (await updateLine(line.id, { done: false }))?.order ?? null
 
@@ -1338,7 +1304,7 @@ export async function listTasks(f: { statuses?: TaskStatus[]; readiness?: Readin
       shopifyLineId: task.shopifyLineId, linePosition: line.linePosition, sku: line.sku, productTitle: line.productTitle,
       variantTitle: line.variantTitle, previewUrl: line.previewCdnUrl, imageUrl: safeHttpUrl(line.imageUrl), supplierName: task.supplierSnapshot,
       customized: line.customized, storeName: task.order.store.project?.name ?? task.order.store.shop, dropship: !!line.dropship,
-      fromLibrary: task.fromLibrary, unmapped: !line.resolvedSupplierId, mapping: 'READY', mappingHint: null,
+      unmapped: !line.resolvedSupplierId, mapping: 'READY', mappingHint: null,
       hasPrint: printedLines.has(`${task.orderId}\u0000${task.shopifyLineId}`),
       productKey: line.shopifyProductId ?? line.productTitle,
       agent: agentByTask.get(task.id) ?? null,

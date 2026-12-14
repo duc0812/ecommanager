@@ -298,7 +298,7 @@ describe('seller API allow-list', () => {
     for (const [path, method] of [
       ['/api/suppliers/products', 'GET'], ['/api/suppliers/templates', 'GET'], ['/api/suppliers/s1', 'GET'], ['/api/suppliers', 'POST'], ['/api/shopify/orders', 'GET'],
       ['/api/trello/sync', 'POST'], ['/api/trello/backfill-custom-info', 'POST'], ['/api/trello/config', 'GET'],
-      ['/api/fulfillment/design-diagnose', 'GET'], ['/api/fulfillment/design-library', 'GET'], ['/api/fulfillment/export', 'POST'],
+      ['/api/fulfillment/design-diagnose', 'GET'], ['/api/fulfillment/export', 'POST'],
       ['/api/fulfillment/pgprints/orders/o1/preview', 'GET'], ['/api/fulfillment/pgprints/orders/o1/push', 'POST'],
       ['/api/design-studio/settings', 'GET'], ['/api/design-studio/templates', 'GET'], ['/api/design-studio/handoff', 'GET'],
       ['/api/design-studio/handoff/sheet', 'POST'], ['/api/design-studio/drive-health', 'GET'], ['/api/design-studio/products', 'GET'],

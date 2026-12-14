@@ -301,7 +301,7 @@ export default function TaskFixPage() {
                         )
                       }
                       if (t === 'UNMAPPED') return <a href="/fulfillment/mapping" className="text-secondary underline underline-offset-2 text-label-sm">Mở Product Mapping →</a>
-                      if (t === 'MISSING_DESIGN') return <a href="/fulfillment/design-library" className="text-secondary underline underline-offset-2 text-label-sm">Mở Design Library →</a>
+                      if (t === 'MISSING_DESIGN') return <a href="/design-studio" className="text-secondary underline underline-offset-2 text-label-sm">Mở Design Studio →</a>
                       if (t === 'TRACKING_STUCK') return <a href={`/fulfillment/tracking?search=${encodeURIComponent(r.shopifyOrderNumber.replace(/^#/, ''))}`} className="text-secondary underline underline-offset-2 text-label-sm">Mở Tracking →</a>
                       return <span className="text-on-surface-variant">—</span>
                     })()}

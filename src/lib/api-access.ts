@@ -8,7 +8,7 @@ const READ: ApiMethod[] = ['GET']
 const WRITE: ApiMethod[] = ['POST', 'PUT', 'PATCH', 'DELETE']
 const FULFILLMENT_READERS: FeaturePermission[] = [
   'fulfillment_dashboard', 'fulfillment_orders', 'fulfillment_export', 'fulfillment_suppliers',
-  'fulfillment_mapping', 'fulfillment_tracking', 'fulfillment_design_library', 'need_to_fix',
+  'fulfillment_mapping', 'fulfillment_tracking', 'need_to_fix',
 ]
 
 export const API_ACCESS_RULES: ApiRule[] = [
@@ -96,7 +96,7 @@ export const API_ACCESS_RULES: ApiRule[] = [
   { prefix: '/api/fulfillment/lenful/orders/', suffix: '/preview', methods: READ, access: { adminOr: ['fulfillment_orders', 'fulfillment_export'] } },
   { prefix: '/api/fulfillment/lenful/orders/', suffix: '/push', methods: WRITE, access: { adminOr: ['fulfillment_export'] } },
   { prefix: '/api/fulfillment/lenful', methods: WRITE, access: 'ADMIN' },
-  { prefix: '/api/fulfillment/design-', access: ['fulfillment_design_library', 'fulfillment_orders'] },
+  { prefix: '/api/fulfillment/design-', access: ['fulfillment_orders'] },
   { prefix: '/api/design-agent/runner/', access: 'PUBLIC' },
   { prefix: '/api/design-agent/backfill', access: 'SUPERADMIN' },
   { prefix: '/api/design-agent/settings/lark', access: 'SUPERADMIN' },
@@ -112,7 +112,7 @@ export const API_ACCESS_RULES: ApiRule[] = [
   { prefix: '/api/design-studio/outsource/manage', access: { adminOr: ['design_outsource_manage'] } },
   { prefix: '/api/design-studio/outsource', access: { adminOr: ['design_outsource', 'design_outsource_manage'] } },
   { prefix: '/api/design-studio/orders/', suffix: '/handoff', methods: WRITE, access: { adminOr: ['fulfillment_export'] } },
-  { prefix: '/api/design-studio', access: ['design_tasks', 'fulfillment_design_library', 'fulfillment_orders'] },
+  { prefix: '/api/design-studio', access: ['design_tasks', 'fulfillment_orders'] },
   { prefix: '/api/fulfillment/export', access: ['fulfillment_export'] },
   { prefix: '/api/fulfillment/mapping', access: ['fulfillment_mapping'] },
   { prefix: '/api/fulfillment/normalize', access: ['fulfillment_orders'] },

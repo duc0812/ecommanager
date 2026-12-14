@@ -12,7 +12,6 @@ export type FeaturePermission =
   | 'fulfillment_suppliers'
   | 'fulfillment_mapping'
   | 'fulfillment_tracking'
-  | 'fulfillment_design_library'
   | 'design_tasks'
   | 'design_outsource'
   | 'design_outsource_manage'
@@ -56,7 +55,6 @@ export const FEATURE_LABELS: Record<FeaturePermission, string> = {
   fulfillment_suppliers: 'Suppliers',
   fulfillment_mapping: 'Product Mapping',
   fulfillment_tracking: 'Tracking',
-  fulfillment_design_library: 'Design Library',
   design_tasks: 'Design Tasks',
   design_outsource: 'Design Outsource',
   design_outsource_manage: 'Giao việc và duyệt outsource',
@@ -89,7 +87,6 @@ export const FEATURE_GROUPS: { label: string; permissions: FeaturePermission[] }
       'fulfillment_suppliers',
       'fulfillment_mapping',
       'fulfillment_tracking',
-      'fulfillment_design_library',
       'design_tasks',
       'design_outsource',
       'design_outsource_manage',
@@ -120,7 +117,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, FeaturePermission[]> = {
     'fulfillment_suppliers',
     'fulfillment_mapping',
     'fulfillment_tracking',
-    'fulfillment_design_library',
     'design_tasks',
     'need_to_fix',
     'cs',
@@ -141,7 +137,6 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, FeaturePermission[]> = {
     'fulfillment_suppliers',
     'fulfillment_mapping',
     'fulfillment_tracking',
-    'fulfillment_design_library',
     'design_tasks',
     'need_to_fix',
     'cs',
@@ -161,7 +156,6 @@ const FEATURE_PATHS: Record<FeaturePermission, string[]> = {
   fulfillment_suppliers: ['/fulfillment/suppliers', '/setup/suppliers'],
   fulfillment_mapping: ['/fulfillment/mapping'],
   fulfillment_tracking: ['/fulfillment/tracking'],
-  fulfillment_design_library: ['/fulfillment/design-library'],
   design_tasks: ['/design-studio'],
   design_outsource: ['/design-studio/outsource'],
   design_outsource_manage: ['/design-studio/outsource'],
@@ -244,7 +238,6 @@ const HOME_PRIORITY: FeaturePermission[] = [
   'fulfillment_export',
   'fulfillment_mapping',
   'fulfillment_suppliers',
-  'fulfillment_design_library',
   'design_tasks',
   'fulfillment_crawler',
   'fulfillment_clone',
