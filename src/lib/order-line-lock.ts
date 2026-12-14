@@ -15,16 +15,22 @@ export function isLineLocked(stored: StoredLine | undefined, orderFrozen: boolea
   return !!stored && (orderFrozen || stored.exportedAt != null)
 }
 
+/** The live options are what was bought minus one or more: the product dropped an option, or the variant itself is gone. */
+function optionsDropped(live: Record<string, string>, bought: Record<string, string>): boolean {
+  const kept = Object.entries(live).filter(([name, value]) => !(name === 'Title' && value === 'Default Title'))
+  return kept.length < Object.keys(bought).length && kept.every(([name, value]) => bought[name] === value)
+}
+
 /**
- * Shopify answers `variant: null` for a line whose variant was deleted, and the new option list for a line whose product
- * changed its options. The first case always keeps what was stored at purchase; the second only on a locked line, so an
- * unsent line can still follow a renamed option.
+ * Shopify answers `variant: null` for a line whose variant was deleted, and today's option list for one whose product was
+ * edited. What was bought stays when the variant or an option is gone. A renamed value reaches an unsent line only, so
+ * its mapping can follow; a locked line never changes.
  */
 export function keepPurchasedVariant<L extends IncomingLine>(line: L, stored: StoredLine | undefined, locked: boolean): void {
   if (!stored) return
-  const deleted = !line.variantId && Object.keys(line.selectedOptions).length === 0
-  if (!deleted && !locked) return
   const bought = variantOptions(stored.variantOptions)
+  const sameVariant = !line.variantId || line.variantId === stored.shopifyVariantId
+  if (!locked && !(sameVariant && optionsDropped(line.selectedOptions, bought))) return
   if (Object.keys(bought).length > 0) line.selectedOptions = bought
   if (!line.variantId) line.variantId = stored.shopifyVariantId
 }

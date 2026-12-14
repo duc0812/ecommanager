@@ -116,12 +116,23 @@ describe('an order line already stored keeps what was bought', () => {
     expect(await line()).toMatchObject({ resolvedSupplierId: NEW, resolvedSupplierSku: 'CNCUP30' })
   })
 
-  it('an unsent line follows the live options and mapping', async () => {
+  it('an unsent line keeps an option the product no longer has, and still follows a new mapping', async () => {
     await route30('sp_lock_new')
     await sync(order({ id: VARIANT, selectedOptions: options({ Size: '30oz' }) }))
     const l = await line()
     expect(l).toMatchObject({ resolvedSupplierId: NEW, resolvedSupplierSku: 'CNCUP30', resolvedBaseCost: 14.5 })
-    expect(JSON.parse(l.variantOptions!)).toEqual({ Size: '30oz' })
+    expect(JSON.parse(l.variantOptions!)).toEqual(BOUGHT)
+  })
+
+  it('an unsent line keeps its options when the product is left with a single default variant', async () => {
+    await sync(order({ id: VARIANT, selectedOptions: options({ Title: 'Default Title' }) }))
+    expect(JSON.parse((await line()).variantOptions!)).toEqual(BOUGHT)
+  })
+
+  it('an unsent line follows a renamed option value', async () => {
+    const renamed = { 'Produced In And Shipped From': 'Overseas', Size: '30oz with handle' }
+    await sync(order({ id: VARIANT, selectedOptions: options(renamed) }))
+    expect(JSON.parse((await line()).variantOptions!)).toEqual(renamed)
   })
 })
 
