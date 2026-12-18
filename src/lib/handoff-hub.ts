@@ -61,6 +61,16 @@ export function hubTypeLabel(l: HandoffLine): string {
   return [l.productType, l.line.supplierProduct].filter(Boolean).join(' → ')
 }
 
+const openableLink = (link: string | null | undefined) => {
+  const l = link?.trim()
+  return l && (/^https?:\/\//i.test(l) || l.startsWith('/api/design-studio/file/')) ? l : null
+}
+
+/** Where staff download the line's design files: its task's Drive folder, else the first link saved when the design was approved. */
+export function hubDriveLink(l: Pick<HandoffLine, 'driveFolderUrl'> & { line: Pick<HandoffLine['line'], 'designDriveLink'> }): string | null {
+  return openableLink(l.driveFolderUrl) ?? (l.line.designDriveLink ?? '').split('|').map(openableLink).find(Boolean) ?? null
+}
+
 export function fmtUsd(n: number): string {
   return `$${n.toFixed(2)}`
 }

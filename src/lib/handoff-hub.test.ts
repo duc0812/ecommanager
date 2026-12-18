@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { UNMAPPED_TAB, type HandoffCard, type HandoffLine } from '@/lib/handoff-shared'
-import { fmtUsd, hubTypeLabel, hubView } from '@/lib/handoff-hub'
+import { fmtUsd, hubDriveLink, hubTypeLabel, hubView } from '@/lib/handoff-hub'
 
 function line(over: {
   key?: string; supplierId?: string | null; supplierCode?: string; baseCost?: number | null; exportedTo?: string | null; wrongSizeAreas?: string[]; waiting?: HandoffLine['waiting']
@@ -124,5 +124,27 @@ describe('labels', () => {
 
   it('formats dollars', () => {
     expect(fmtUsd(24.5)).toBe('$24.50')
+  })
+})
+
+describe('hubDriveLink', () => {
+  const link = (driveFolderUrl: string | null, designDriveLink: string | null) => hubDriveLink({ driveFolderUrl, line: { designDriveLink } })
+
+  it('opens the task folder first', () => {
+    expect(link('https://drive.google.com/drive/folders/F1', 'https://drive.google.com/file/d/X/view')).toBe('https://drive.google.com/drive/folders/F1')
+  })
+
+  it('falls back to the first part of the saved design link', () => {
+    expect(link(null, 'https://drive.google.com/file/d/A/view | https://drive.google.com/file/d/B/view')).toBe('https://drive.google.com/file/d/A/view')
+  })
+
+  it('takes a file the app still holds', () => {
+    expect(link(null, '/api/design-studio/file/abc')).toBe('/api/design-studio/file/abc')
+  })
+
+  it('drops anything that is not a web or app file link', () => {
+    expect(link('javascript:alert(1)', null)).toBeNull()
+    expect(link(null, 'javascript:alert(1) | //evil.example/x')).toBeNull()
+    expect(link(null, null)).toBeNull()
   })
 })

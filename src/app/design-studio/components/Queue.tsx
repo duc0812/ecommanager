@@ -39,9 +39,12 @@ export function byDue(a: TaskRow, b: TaskRow): number {
 function QueueRow({ t, selected, onSelect, waiting, showStore }: { t: TaskRow; selected: boolean; onSelect: (key: string) => void; waiting?: number; showStore?: boolean }) {
   const left = timeLeft(t)
   const ready = READY_META[t.readiness]
+  const driveTitle = `Mở thư mục Drive của ${t.taskKey} để tải file design`
+  // A div, not a button: the Drive link inside it may not sit in a button.
   return (
-    <button type="button" onClick={() => onSelect(t.taskKey)} aria-current={selected ? 'true' : undefined}
-      className={`flex gap-sm p-sm mx-xs rounded-lg text-left ${selected ? 'bg-secondary/10 ring-1 ring-inset ring-secondary/40' : 'hover:bg-surface-container-low'}`}>
+    <div role="button" tabIndex={0} onClick={() => onSelect(t.taskKey)} aria-current={selected ? 'true' : undefined}
+      onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onSelect(t.taskKey) } }}
+      className={`flex gap-sm p-sm mx-xs rounded-lg text-left cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-secondary ${selected ? 'bg-secondary/10 ring-1 ring-inset ring-secondary/40' : 'hover:bg-surface-container-low'}`}>
       <span className="w-10 h-10 rounded-lg bg-surface-container-high overflow-hidden grid place-items-center text-on-surface-variant shrink-0">
         {(t.previewUrl ?? t.imageUrl)
           // eslint-disable-next-line @next/next/no-img-element
@@ -67,10 +70,21 @@ function QueueRow({ t, selected, onSelect, waiting, showStore }: { t: TaskRow; s
           {waiting !== undefined && <Pill tone="brand" icon="layers">{waiting} đơn chờ</Pill>}
           {t.status === 'REJECTED' && !t.assigneeId && <Pill tone="warn">Chưa giao</Pill>}
           {t.outsourceCode && <Pill tone="brand" icon="handshake">Outsource</Pill>}
-          {t.assigneeName && <span className="ml-auto"><Avatar name={t.assigneeName} /></span>}
+          {(t.driveFolderUrl || t.assigneeName) && (
+            <span className="ml-auto inline-flex items-center gap-xs">
+              {t.driveFolderUrl && (
+                <a href={t.driveFolderUrl} target="_blank" rel="noreferrer" title={driveTitle} aria-label={driveTitle}
+                  onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}
+                  className="inline-grid place-items-center w-6 h-6 rounded-md text-secondary hover:bg-secondary/10">
+                  <Icon name="folder_open" className="text-[18px]" />
+                </a>
+              )}
+              {t.assigneeName && <Avatar name={t.assigneeName} />}
+            </span>
+          )}
         </span>
       </span>
-    </button>
+    </div>
   )
 }
 

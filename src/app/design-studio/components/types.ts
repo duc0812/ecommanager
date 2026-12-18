@@ -33,6 +33,7 @@ export type TaskRow = {
   unmapped: boolean; hasPrint: boolean; productKey: string
   mapping: 'READY' | 'UNMAPPED' | 'NO_TEMPLATE'; mappingHint: string | null
   agent: 'QUEUED' | 'RUNNING' | null
+  driveFolderUrl: string | null
 }
 
 /** A product line already sent to its supplier that never had a design task; a search lists it beside the tasks. */

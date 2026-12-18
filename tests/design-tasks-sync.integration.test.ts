@@ -333,4 +333,15 @@ describe('every line of an order not sent yet gets a task (owner 11/05/2026)', (
     expect((await row()).hasPrint).toBe(false)
   })
 
+  it('a task row carries its Drive folder link, so the queue card can open it', async () => {
+    await makeOrder('PENDING_DESIGN', { resolvedSupplierId: SUP })
+    await syncDesignTasks(ID)
+    const row = async () => (await listTasks({ taskKeys: ['DTE1_1'] }))[0]
+    expect((await row()).driveFolderUrl).toBeNull()
+    await prisma.designTask.updateMany({ where: { orderId: ID }, data: { driveFolderUrl: 'https://drive.google.com/drive/folders/F1' } })
+    expect((await row()).driveFolderUrl).toBe('https://drive.google.com/drive/folders/F1')
+    await prisma.designTask.updateMany({ where: { orderId: ID }, data: { driveFolderUrl: 'javascript:alert(1)' } })
+    expect((await row()).driveFolderUrl).toBeNull()
+  })
+
 })

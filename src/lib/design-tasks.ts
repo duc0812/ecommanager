@@ -519,6 +519,8 @@ export type TaskRow = {
   /** Lines of one product share this: its artwork, once made, serves them all. */
   productKey: string
   agent: 'QUEUED' | 'RUNNING' | null
+  /** The task's Drive folder, made when its first file reaches Drive; staff download the design files from it. */
+  driveFolderUrl: string | null
 }
 
 export type TaskProfile = { key: string; status: LibraryProductStatus; layerMap: LayerMapEntry[] }
@@ -1308,6 +1310,7 @@ export async function listTasks(f: { statuses?: TaskStatus[]; readiness?: Readin
       hasPrint: printedLines.has(`${task.orderId}\u0000${task.shopifyLineId}`),
       productKey: line.shopifyProductId ?? line.productTitle,
       agent: agentByTask.get(task.id) ?? null,
+      driveFolderUrl: safeHttpUrl(task.driveFolderUrl),
     })
     stateLines.push({ key: task.id, storeId: task.order.storeId, orderId: task.orderId, resolvedSupplierId: line.resolvedSupplierId, resolvedSupplierSku: line.resolvedSupplierSku, shopifyProductId: line.shopifyProductId, shopifyProductType: line.shopifyProductType })
   }

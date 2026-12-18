@@ -4,7 +4,7 @@ import { mockupFiles, timeLeft } from './model'
 import { ArtImg } from './art-src'
 import HandoffButton from './HandoffButton'
 import { Icon, Pill, btnPrimary, card as cardClass } from './ui'
-import { HUB_WARNING_LABELS, fmtUsd, hubTypeLabel, hubView } from '@/lib/handoff-hub'
+import { HUB_WARNING_LABELS, fmtUsd, hubDriveLink, hubTypeLabel, hubView } from '@/lib/handoff-hub'
 import { HANDOFF_LABELS, UNMAPPED_TAB, stateForSupplier } from '@/lib/handoff-shared'
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit' })
@@ -27,6 +27,10 @@ export default function HubCard({ c, tabId, sheet, me, onOpenTask, onSheet, onCh
   const warnText = view.warnings.map(w => `${w.lineKey}: ${HUB_WARNING_LABELS[w.code]}`).join(' · ')
   const taskKey = first.taskKey
   const openTask = () => { if (taskKey) onOpenTask(taskKey) }
+  const driveLink = hubDriveLink(first)
+  const driveTitle = `Mở thư mục Drive của ${first.lineKey} để tải file design`
+  const priceText = view.costMissing && view.baseCost === 0 ? 'Chưa có giá' : `${fmtUsd(view.baseCost)}${view.costMissing ? '+' : ''}`
+  const footerText = [priceText, fmtDate(order.placedAt), view.extra > 0 ? `+${view.extra} dòng` : null].filter(Boolean).join(' · ')
   const { send } = first
   const sendLine = [send.sku && `SKU ${send.sku}`, send.size && `Size ${send.size}`, send.color && `Màu ${send.color}`, `SL ${line.qty}`].filter(Boolean).join(' · ')
   const empty = <span className="w-full h-full grid place-items-center text-on-surface-variant"><Icon name="image" className="text-[24px]" /></span>
@@ -62,12 +66,22 @@ export default function HubCard({ c, tabId, sheet, me, onOpenTask, onSheet, onCh
         </div>
       </div>
       <div className="flex items-center gap-sm text-label-sm text-on-surface-variant min-w-0" onClick={e => e.stopPropagation()}>
-        <span className="min-w-0 truncate">
+        <span className="min-w-0 truncate" title={footerText}>
           {view.costMissing && view.baseCost === 0
             ? <b className="text-amber-900">Chưa có giá</b>
             : <b className="text-on-surface" title={view.costMissing ? 'Có dòng chưa có giá, chưa tính vào tổng' : 'Base cost, chưa gồm phí ship'}>{fmtUsd(view.baseCost)}{view.costMissing ? '+' : ''}</b>}
           {' · '}{fmtDate(order.placedAt)}{view.extra > 0 ? ` · +${view.extra} dòng` : ''}
         </span>
+        {driveLink
+          ? <a href={driveLink} target="_blank" rel="noreferrer" title={driveTitle} aria-label={driveTitle}
+              className="shrink-0 inline-flex items-center gap-[2px] font-semibold text-secondary hover:underline">
+              <Icon name="folder_open" className="text-[16px]" />Drive
+            </a>
+          : !line.dropship && (
+            <span role="img" aria-label="Chưa có Drive" title="Chưa có Drive — dòng chưa có thư mục hay link Drive" className="shrink-0 leading-none text-on-surface-variant/60">
+              <Icon name="folder_off" className="text-[16px]" />
+            </span>
+          )}
         <span className="ml-auto shrink-0 flex items-center gap-xs">
           {tabId === UNMAPPED_TAB ? (
             <a href="/fulfillment/mapping" className={btnPrimary} title="Dòng này chưa có xưởng"><Icon name="account_tree" className="text-[16px]" />Vào Mapping</a>
