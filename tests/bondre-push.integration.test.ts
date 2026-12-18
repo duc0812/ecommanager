@@ -618,6 +618,27 @@ describe('handoff with Bondre', () => {
     await prisma.orderLine.deleteMany({ where: { orderId: o.id, linePosition: 2 } })
     await prisma.supplier.deleteMany({ where: { id: 'sup_other_bd' } })
   })
+
+  it('sends the approved Bondre line while a sibling waits for mapping, and keeps the order out of Exported', async () => {
+    const o = await makeOrder()
+    await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'PENDING_MAPPING' } })
+    await prisma.orderLine.create({
+      data: {
+        orderId: o.id, shopifyLineId: `bdl-unmapped-${seq}`, productTitle: 'Christmas Train Runner Rug', variantTitle: '15.7x47.2 IN', qty: 1, linePosition: 2,
+        unitPrice: 49.95, resolvedSupplierId: null, resolvedSupplierSku: null, customized: false, sku: 'RM-RUG01-157X472IN', shopifyProductType: 'Runner Rug',
+      },
+    })
+    const p = await (await preview(o.id)).json()
+    expect(p.issues.filter((i: any) => i.level === 'error')).toEqual([])
+    expect(p.issues.find((i: any) => i.code === 'UNMAPPED_LINE')).toMatchObject({ level: 'warning', message: expect.stringContaining(`BD${1000 + seq}_2`) })
+    expect(p.canPush).toBe(true)
+    expect(p.payload.packages[0].items).toHaveLength(1)
+    expect((await push(o.id, p.payloadHash)).status).toBe(200)
+    const lines = await prisma.orderLine.findMany({ where: { orderId: o.id }, orderBy: { linePosition: 'asc' } })
+    expect(lines[0].exportedToSupplierId).toBe(SUP)
+    expect(lines[1].exportedAt).toBeNull()
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: o.id } })).pipelineStatus).toBe('PENDING_MAPPING')
+  })
 })
 
 describe('Bondre settings', () => {

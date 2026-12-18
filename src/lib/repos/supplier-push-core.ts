@@ -176,7 +176,8 @@ export async function checkOrderForPush(
   if (productLines.length === 0) error('NO_LINES', 'Đơn không có dòng sản phẩm nào để gửi')
   const unmapped = productLines.filter(l => !l.resolvedSupplierId)
   const foreign = productLines.filter(l => l.resolvedSupplierId && l.resolvedSupplierId !== supplier?.id)
-  if (unmapped.length > 0) error('UNMAPPED_LINE', `Dòng ${unmapped.map(l => keyOf(l)).join(', ')} chưa map xưởng`)
+  // A finished line never waits for its siblings: the unmapped line stays in "Chưa map xưởng" and keeps the order from Exported.
+  if (unmapped.length > 0) warning('UNMAPPED_LINE', `Dòng ${unmapped.map(l => keyOf(l)).join(', ')} chưa map xưởng — không gửi lần này, gửi riêng khi đã map`)
   if (supplier && foreign.length > 0) {
     const others = await prisma.supplier.findMany({ where: { id: { in: foreign.map(l => l.resolvedSupplierId as string) } }, select: { name: true } })
     warning('MIXED_SUPPLIER', `Chỉ gửi các dòng ${name}; dòng ${foreign.map(l => keyOf(l)).join(', ')} thuộc ${others.map(s => s.name).join(', ') || 'xưởng khác'} — xuất riêng cho xưởng đó`)
