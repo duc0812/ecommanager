@@ -16,7 +16,6 @@ import { bondreSession, getBondreSettings, hasBondreAccount } from '@/lib/bondre
 import { parseShipCountries, type PreviewIssue, type PreviewLine, type PushPreview, type PushView } from '@/lib/pgprints-shared'
 
 const NAME = 'Bondre'
-const MAX_DESIGNS = 4
 const DUPLICATE_MESSAGE = 'Đơn này đã có một lần gửi Bondre đang hiệu lực — không gửi trùng'
 const NO_ACCOUNT_MESSAGE = 'Chưa lưu tài khoản Bondre ở Setup › Fulfill'
 // Tracking stops being worth asking for long before this; the window only keeps a stuck push from being asked about forever.
@@ -99,8 +98,7 @@ export async function buildBondrePush(orderId: string, opts: { quote?: boolean }
     const image = l.dropship ? httpsUrl(l.imageUrl) : null
     const found = l.dropship
       ? { prints: [], image, files: [], templateName: null, mockupUrl: image } satisfies LineFiles
-      : await collectLineFiles(l, order.artworks, { refId, approved, baseUrl, supplierName: NAME }, { error, warning })
-    if (found.prints.length > MAX_DESIGNS) error('TOO_MANY_PARTS', `${refId}: có ${found.prints.length} file in, Bondre nhận tối đa ${MAX_DESIGNS} file một dòng`, refId)
+      : await collectLineFiles(l, order.artworks, { refId, approved, baseUrl, supplierName: NAME, singlePrint: true }, { error, warning })
     if (!found.image) error('NO_MOCKUP', l.dropship
       ? `${refId}: Bondre bắt buộc có ảnh mockup (https) — dòng dropship lấy ảnh sản phẩm Shopify, dòng này không có ảnh`
       : `${refId}: Bondre bắt buộc có ảnh mockup (https) — dòng này không có`, refId)
@@ -114,8 +112,7 @@ export async function buildBondrePush(orderId: string, opts: { quote?: boolean }
       supplierSku: l.resolvedSupplierSku, apiSku, shipClass: shipping?.name ?? null, shipClassSource: product?.apiShipClass?.trim() ? 'product' : 'default', shipCountries,
       templateName: found.templateName, mockupUrl: found.mockupUrl, designNote: note, files: found.files,
     })
-    const designs = Object.fromEntries(found.prints.slice(0, MAX_DESIGNS).map((p, i) => [`design${i + 1}`, p.publicUrl ?? '']))
-    items.push({ skuName: apiSku ?? '', quantity: l.qty, design1: '', ...designs, mockup1: found.image ?? '' })
+    items.push({ skuName: apiSku ?? '', quantity: l.qty, design1: found.prints[0]?.publicUrl ?? '', mockup1: found.image ?? '' })
   }
   if (shipTypes.size > 1) error('SHIP_METHOD_MIXED', 'Các dòng Bondre của đơn này khác phương thức ship — một kiện chỉ đi được một phương thức')
 

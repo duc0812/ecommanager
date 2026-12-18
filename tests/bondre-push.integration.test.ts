@@ -169,6 +169,11 @@ beforeAll(async () => {
   await prisma.supplierProduct.create({
     data: { supplierId: SUP, sku: SKU, apiSku: API_SKU, productName: 'Cauldron Mug', variant1Name: 'Size', variant1Value: '11.5oz', baseCost: 13.8, printTemplateId: template.id },
   })
+  const neon = await prisma.printTemplate.create({
+    data: { supplierId: SUP, supplierSku: 'NEON-30CM', name: 'Bondre neon 30 cm', widthPx: 2000, heightPx: 1000,
+      areas: JSON.stringify([{ name: 'Print', x: 0, y: 0, w: 1000, h: 1000 }, { name: 'Cut', x: 1000, y: 0, w: 1000, h: 1000 }]) },
+  })
+  await prisma.supplierProduct.create({ data: { supplierId: SUP, sku: 'NEON-30CM', apiSku: 'Neon Sign / 30 cm', productName: 'Neon', baseCost: 20, printTemplateId: neon.id } })
   await prisma.supplierProduct.create({ data: { supplierId: SUP, sku: 'NOAPI', productName: 'Tree Topper', variant1Name: 'Size', variant1Value: '6 in', baseCost: 10 } })
   await prisma.supplierProduct.create({ data: { supplierId: SUP, sku: 'FASTSKU', apiSku: 'Fast Mug', apiShipClass: 'Fast', baseCost: 10 } })
   await prisma.supplierProduct.create({ data: { supplierId: SUP, sku: 'BADSHIP', apiSku: 'Bad Mug', apiShipClass: 'Overnight', baseCost: 10 } })
@@ -790,5 +795,46 @@ describe('Bondre dropship lines', () => {
     const p = await (await preview(o.id)).json()
     expect(p.canPush).toBe(false)
     expect(p.issues.find((i: any) => i.code === 'NO_MOCKUP')?.message).toMatch(/dropship/)
+  })
+})
+
+describe('Bondre takes one print file per line (owner 12/18/2026)', () => {
+  async function addPart(o: { id: string }, printArea: string, fileName: string) {
+    const line = await prisma.orderLine.findFirstOrThrow({ where: { orderId: o.id } })
+    const rel = `design/${o.id.split('/').pop()}/${fileName}`
+    fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true })
+    fs.writeFileSync(path.join(tmp, rel), PNG)
+    return prisma.designArtwork.create({
+      data: { orderId: o.id, shopifyLineId: line.shopifyLineId, printArea, version: 1, fileName, storagePath: rel, size: PNG.length, mimeType: 'image/png', widthPx: 1000, heightPx: 1000 },
+    })
+  }
+
+  it('sends only the Print file of a Print + Cut template and does not ask for the Cut file', async () => {
+    const o = await makeOrder({ supplierSku: 'NEON-30CM' })
+    const p = await (await preview(o.id)).json()
+    expect(p.issues.filter((i: any) => i.level === 'error')).toEqual([])
+    expect(p.canPush).toBe(true)
+    const item = p.payload.packages[0].items[0]
+    expect(Object.keys(item).filter(k => k.startsWith('design'))).toEqual(['design1'])
+    expect(p.lines[0].files.map((f: any) => f.area)).toEqual(['Print'])
+  })
+
+  it('leaves an uploaded Cut file out of the order', async () => {
+    const o = await makeOrder({ supplierSku: 'NEON-30CM' })
+    await addPart(o, 'Cut', 'cut.png')
+    const p = await (await preview(o.id)).json()
+    expect(p.canPush).toBe(true)
+    expect(Object.keys(p.payload.packages[0].items[0]).filter(k => k.startsWith('design'))).toEqual(['design1'])
+    expect(p.issues.map((i: any) => i.code)).not.toContain('PRINT_CUT_MISMATCH')
+    expect(p.lines[0].files.map((f: any) => f.area)).toEqual(['Print'])
+  })
+
+  it('sends one file and warns when the line has other print parts', async () => {
+    const o = await makeOrder()
+    await addPart(o, 'Back', 'back.png')
+    const p = await (await preview(o.id)).json()
+    expect(p.canPush).toBe(true)
+    expect(Object.keys(p.payload.packages[0].items[0]).filter(k => k.startsWith('design'))).toEqual(['design1'])
+    expect(p.issues.find((i: any) => i.code === 'ONE_FILE')?.message).toMatch(/gửi "Print", không gửi: Back/)
   })
 })

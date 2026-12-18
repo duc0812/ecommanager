@@ -274,18 +274,32 @@ export type LineFiles = {
   mockupUrl: string | null
 }
 
-/** The print and mockup files of one line, with the checks every API supplier needs. The links are only made for an approved line. */
+const isCutPart = (label: string) => /^cut\b/i.test(label.trim())
+
+/**
+ * The print and mockup files of one line, with the checks every API supplier needs. The links are only made for an approved line.
+ * `singlePrint`: the supplier takes ONE print file per line (Bondre, owner 12/18/2026: the whole canvas, print and cut shapes
+ * together). Cut parts are neither required nor sent, and only the first print part that has a file goes out.
+ */
 export async function collectLineFiles(
-  line: PushLine, artworks: DesignArtwork[], ctx: { refId: string; approved: boolean; baseUrl: string | null; supplierName: string }, report: Report,
+  line: PushLine, artworks: DesignArtwork[], ctx: { refId: string; approved: boolean; baseUrl: string | null; supplierName: string; singlePrint?: boolean }, report: Report,
 ): Promise<LineFiles> {
-  const { refId, approved, baseUrl, supplierName } = ctx
+  const { refId, approved, baseUrl, supplierName, singlePrint } = ctx
   const template = await templateForLine(line)
   const slots = requiredSlotsFor(template)
   const lineFiles = artworks.filter(a => a.shopifyLineId === line.shopifyLineId)
-  const pair = printCutCheck(template, lineFiles)
-  if (pair && !pair.ok) report.error('PRINT_CUT_MISMATCH', `${refId}: ${pair.message}`, refId)
   const current = currentFiles(lineFiles, 'PRINT')
-  const parts = [...slots, ...extraPrintParts(lineFiles, slots)]
+  let parts = [...slots, ...extraPrintParts(lineFiles, slots)]
+  if (singlePrint) {
+    const printParts = parts.filter(p => !isCutPart(p))
+    const chosen = printParts.find(p => current.some(a => sameLabel(a.printArea, p))) ?? printParts[0]
+    const skipped = printParts.filter(p => p !== chosen && current.some(a => sameLabel(a.printArea, p)))
+    if (chosen && skipped.length) report.warning('ONE_FILE', `${refId}: ${supplierName} nhận 1 file in — gửi "${chosen}", không gửi: ${skipped.join(', ')}`, refId)
+    parts = chosen ? [chosen] : []
+  } else {
+    const pair = printCutCheck(template, lineFiles)
+    if (pair && !pair.ok) report.error('PRINT_CUT_MISMATCH', `${refId}: ${pair.message}`, refId)
+  }
   if (parts.length === 0) report.error('NO_ARTWORK', `${refId}: chưa có file in nào`, refId)
   const files: PreviewFile[] = []
   const prints: LineFiles['prints'] = []
