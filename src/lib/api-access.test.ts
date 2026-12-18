@@ -124,7 +124,22 @@ describe('PGprints API access', () => {
     expect(canCallApi('SUPPORT', DEFAULT_ROLE_PERMISSIONS.SUPPORT, '/api/fulfillment/lenful/sku-map', 'GET')).toBe('forbidden')
   })
 
-  it.each(['pgprints', 'merchize', 'bondre', 'printway', 'catkissfish', 'lenful'])('%s: order readers may preview; admins and CSV Export holders may push; only admins cancel or refresh', supplier => {
+  it('shineon: only a superadmin saves the token; senders may take an order off hold; ShineOn alone reaches the shipment hook', () => {
+    const path = '/api/fulfillment/shineon/settings'
+    expect(canCallApi('ADMIN', [], path, 'PUT')).toBe('forbidden')
+    expect(canCallApi('SUPERADMIN', [], path, 'PUT')).toBe('ok')
+    expect(canCallApi('ADMIN', [], path, 'GET')).toBe('ok')
+    expect(canCallApi('SUPPORT', DEFAULT_ROLE_PERMISSIONS.SUPPORT, path, 'GET')).toBe('forbidden')
+    expect(canCallApi('ADMIN', [], `${path}/test`, 'POST')).toBe('ok')
+    expect(canCallApi('ADMIN', [], '/api/fulfillment/shineon/sku-map', 'GET')).toBe('ok')
+    expect(canCallApi('SUPPORT', DEFAULT_ROLE_PERMISSIONS.SUPPORT, '/api/fulfillment/shineon/sku-map', 'GET')).toBe('forbidden')
+    expect(canCallApi('SUPPORT', ['fulfillment_export'], '/api/fulfillment/shineon/orders/o1/release', 'POST')).toBe('ok')
+    expect(canCallApi('SUPPORT', ['fulfillment_orders'], '/api/fulfillment/shineon/orders/o1/release', 'POST')).toBe('forbidden')
+    expect(canCallApi(null, [], '/api/public/shineon/shipment', 'POST')).toBe('ok')
+    expect(canCallApi(null, [], '/api/public/shineon/shipment', 'GET')).toBe('unauthenticated')
+  })
+
+  it.each(['pgprints', 'merchize', 'bondre', 'printway', 'catkissfish', 'lenful', 'shineon'])('%s: order readers may preview; admins and CSV Export holders may push; only admins cancel or refresh', supplier => {
     const path = `/api/fulfillment/${supplier}/orders/o1`
     expect(canCallApi('SUPPORT', ['fulfillment_orders'], `${path}/preview`, 'GET')).toBe('ok')
     expect(canCallApi('SUPPORT', ['fulfillment_export'], `${path}/preview`, 'GET')).toBe('ok')

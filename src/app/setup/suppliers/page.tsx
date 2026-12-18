@@ -180,6 +180,7 @@ export default function SuppliersPage() {
                   <option value="printify">Printify</option>
                   <option value="printposs">Printposs</option>
                   <option value="toaddit">Toaddit</option>
+                  <option value="shineon">ShineOn</option>
                 </select>
               </div>
               <div>

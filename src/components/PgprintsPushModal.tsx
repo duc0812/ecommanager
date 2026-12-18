@@ -37,6 +37,7 @@ type Payload = {
   shipping_country?: string
   shipping_country_code?: string
   production_note?: string
+  order?: { shipping_address?: Record<string, string> }
 }
 
 type SupplierCopy = { name: string; settingsHint: string; credentialsHint: string; methodLabel: string; noMethod: string | null; chargeNote: string }
@@ -69,6 +70,10 @@ const SUPPLIERS: Record<SupplierApiKind, SupplierCopy> = {
   catkissfish: {
     name: 'CatKissFish', settingsHint: 'Chưa lưu client_id / client_secret CatKissFish ở Setup › Fulfill', credentialsHint: 'Chưa lưu client_id / client_secret CatKissFish ở Setup › Fulfill',
     methodLabel: 'Ship', noMethod: null, chargeNote: 'CatKissFish tạo đơn, tool không tự trả tiền: đơn "Chưa thanh toán" phải trả trên catkissfish.com mới vào sản xuất',
+  },
+  shineon: {
+    name: 'ShineOn', settingsHint: 'Chưa lưu API token ShineOn ở Setup › Fulfill', credentialsHint: 'Chưa lưu API token ShineOn ở Setup › Fulfill',
+    methodLabel: 'Ship', noMethod: 'ShineOn mặc định', chargeNote: 'ShineOn nhận đơn ở trạng thái Tạm giữ (trừ khi Setup bật cho sản xuất luôn); bấm "Cho sản xuất" thì ShineOn lập hoá đơn',
   },
   lenful: {
     name: 'Lenful', settingsHint: 'Chưa lưu API key Lenful ở Setup › Fulfill', credentialsHint: 'Chưa lưu API key Lenful ở Setup › Fulfill',
@@ -147,11 +152,14 @@ function IssueList({ issues }: { issues: PreviewIssue[] }) {
   )
 }
 
-function PushPanel({ push, canAct, busy, name, onRefresh, onCancel, supportsCancel = true }: {
+function PushPanel({ push, canAct, busy, name, onRefresh, onCancel, supportsCancel = true, release }: {
   push: PushView; canAct: boolean; busy: string; name: string; onRefresh: () => void; onCancel: () => void; supportsCancel?: boolean
+  /** Shown while the supplier holds the order: takes it off hold so it is invoiced and made. */
+  release?: { allowed: boolean; onRelease: () => void } | null
 }) {
   const meta = statusMeta(name)[push.status]
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [confirmRelease, setConfirmRelease] = useState(false)
   return (
     <section className="rounded-xl border border-secondary/30 bg-secondary/5 px-md py-sm flex flex-col gap-sm">
       <div className="flex items-center gap-sm flex-wrap">
@@ -170,6 +178,25 @@ function PushPanel({ push, canAct, busy, name, onRefresh, onCancel, supportsCanc
         <div><dt className="text-label-sm text-on-surface-variant">Cập nhật gần nhất</dt><dd>{when(push.lastSyncedAt)}</dd></div>
       </dl>
       {push.error && <Note tone="warn" icon="warning">{push.error}</Note>}
+      {release && push.status === 'CREATED' && (
+        <div className="flex items-center gap-sm flex-wrap">
+          <Note tone="warn" icon="pause_circle">{name} đang tạm giữ đơn này: chưa lập hoá đơn, chưa sản xuất.</Note>
+          {release.allowed && !confirmRelease && (
+            <button type="button" className={btnPrimary} disabled={!!busy} onClick={() => setConfirmRelease(true)}>
+              <Icon name="play_circle" className="text-[18px]" />Cho sản xuất
+            </button>
+          )}
+          {release.allowed && confirmRelease && (
+            <span className="inline-flex items-center gap-xs flex-wrap rounded-lg bg-secondary/10 px-sm py-xs text-label-sm">
+              Cho {name} lập hoá đơn và sản xuất đơn {push.supplierOrderCode ?? push.externalOrderId}?
+              <button type="button" className={btnPrimary} disabled={!!busy} onClick={() => { setConfirmRelease(false); release.onRelease() }}>
+                {busy === 'release' ? 'Đang gửi…' : 'Cho sản xuất'}
+              </button>
+              <button type="button" className={btn} disabled={!!busy} onClick={() => setConfirmRelease(false)}>Không</button>
+            </span>
+          )}
+        </div>
+      )}
       {canAct ? (
         <div className="flex items-center gap-sm flex-wrap">
           <button type="button" className={btn} disabled={!!busy} onClick={onRefresh}>
@@ -314,7 +341,7 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
     if (i >= 0) setLightbox(i)
   }
 
-  async function act(kind: 'push' | 'cancel' | 'refresh', body: unknown, done: (data: any) => string) {
+  async function act(kind: 'push' | 'cancel' | 'refresh' | 'release', body: unknown, done: (data: any) => string) {
     setBusy(kind); setError(''); setInfo('')
     const r = await call(`${base}/${kind}`, postInit(body))
     setBusy('')
@@ -329,6 +356,8 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
     `Đã gửi ${name} — mã ${d.push?.supplierOrderCode ?? d.push?.externalOrderId ?? '—'}${d.push?.totalCost != null ? `, chi phí ${usd(d.push.totalCost)}` : ''}${d.exported ? ', đơn chuyển sang Exported' : ''}`)
   const cancelPush = () => act('cancel', { confirm: true }, d =>
     `Đã huỷ đơn bên ${name}${d.exportReverted ? ' — đơn trở lại trạng thái trước khi gửi' : ''}`)
+  const releasePush = () => act('release', { confirm: true }, d =>
+    `Đã cho ${name} sản xuất — trạng thái bên xưởng: ${d.push?.remoteStatus ?? 'không rõ'}`)
   const refreshPush = () => act('refresh', {}, d =>
     d.found ? `Trạng thái bên xưởng: ${d.push?.remoteStatus ?? 'không rõ'}` : `${name} không trả về đơn này`)
 
@@ -348,6 +377,7 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
   const pack = payload?.packages?.[0]
   const ckf = payload?.shippingAddress
   const lf = supplier === 'lenful' ? payload?.shipping_address : undefined
+  const so = supplier === 'shineon' ? payload?.order : undefined
   const flat = payload?.shipping_address1 ? {
     name: `${payload.firstName ?? ''} ${payload.lastName ?? ''}`.trim(), address1: payload.shipping_address1, address2: payload.shipping_address2, city: payload.shipping_city,
     province_code: payload.shipping_province_code, zip: payload.shipping_zip, country: payload.shipping_country, country_code: payload.shipping_country_code, phone: payload.shipping_phone,
@@ -358,7 +388,7 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
   } as Record<string, string> : undefined
   const td = supplier === 'toaddit' ? payload?.logistics : undefined
   const tdAddress: Record<string, string> | undefined = td ? { name: td.consignee, address1: td.address1, address2: td.address2, city: td.city, province_code: td.province, zip: td.postcode, country: td.countryCode, country_code: td.countryCode, phone: td.phone } : undefined
-  const address = tdAddress ?? ppAddress ?? (lf ? {
+  const address = tdAddress ?? ppAddress ?? so?.shipping_address ?? (lf ? {
     name: lf.name, address1: lf.line1, address2: lf.line2, city: lf.city, province_code: lf.state_code,
     zip: lf.postal, country: lf.country_code, country_code: lf.country_code, phone: lf.phone,
   } as Record<string, string> : undefined) ?? flat ?? payload?.shipping_address ?? (ckf ? {
@@ -371,7 +401,7 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
     name: shipInfo.full_name, address1: shipInfo.address_1, address2: shipInfo.address_2, city: shipInfo.city, province_code: shipInfo.state,
     zip: shipInfo.postcode, country: shipInfo.country, country_code: shipInfo.country, phone: shipInfo.phone, email: shipInfo.email,
   } as Record<string, string> : undefined)
-  const email = payload?.email ?? shipInfo?.email ?? ckf?.email
+  const email = payload?.email ?? shipInfo?.email ?? ckf?.email ?? (so ? 'không gửi email khách sang ShineOn' : undefined)
   const errors = preview?.issues.filter(i => i.level === 'error') ?? []
   const active = preview?.activePush ?? null
   // A line approved after the live push went out: the push stays shown, and the new line can still go.
@@ -400,7 +430,8 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
           <ErrorBanner msg={error} onClose={() => setError('')} />
           {loading && !preview && <p className="text-body-sm text-on-surface-variant">Đang dựng bản xem trước…</p>}
 
-          {preview && active && <PushPanel push={active} canAct={preview.canAct} busy={busy} name={name} onRefresh={refreshPush} onCancel={cancelPush} supportsCancel={supplier !== 'printposs'} />}
+          {preview && active && <PushPanel push={active} canAct={preview.canAct} busy={busy} name={name} onRefresh={refreshPush} onCancel={cancelPush} supportsCancel={supplier !== 'printposs'}
+            release={supplier === 'shineon' && active.remoteStatus?.split(' · ')[0] === 'Tạm giữ' ? { allowed: canSend, onRelease: releasePush } : null} />}
           {supplier === 'toaddit' && preview && active?.status === 'CREATED' && <ToadditFileUpdate base={base} disabled={!canSend || loading} onDone={async message => { setError(''); setInfo(message); await load(); onChanged?.() }} />}
           {supplier === 'printposs' && active && <Note tone="warn" icon="info">API Printposs chưa hỗ trợ huỷ đơn. Liên hệ xưởng để huỷ và đối chiếu trước khi gửi lại.</Note>}
           {preview?.toaddit && sendable && <section className="rounded-xl border border-secondary/30 p-md space-y-md">
