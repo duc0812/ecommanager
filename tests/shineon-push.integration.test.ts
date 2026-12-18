@@ -36,8 +36,8 @@ type Call = { path: string; query: URLSearchParams; method: string; headers: Rec
 type Reply = { status: number; json: unknown } | 'network-error'
 type RemoteLine = { id: number; store_line_item_id: string; sku: string; quantity: number; tracking_number?: string | null; tracking_company?: string | null }
 type RemoteOrder = {
-  id: number; name: string; source_id: string; store_order_id: string; status: string; test: boolean; total_price: string; total_shipping: string
-  cancelled_at: string | null; line_items: RemoteLine[]; fulfillments: { tracking_number: string; tracking_company: string }[]
+  id: number; name: string; source_id: string; store_order_id: string; status: string; test: boolean; total_price: string; subtotal_price?: number; total_shipping: string
+  cancelled_at: string | null; line_items: RemoteLine[]; fulfillments: { tracking_number: string; tracking_company?: string; carrier_code?: string; line_items?: { id: string; quantity: number }[] }[]
 }
 let calls: Call[] = []
 let handler: (call: Call) => Reply
@@ -60,7 +60,7 @@ function defaultHandler(call: Call): Reply {
     const n = 5600000 + nextId++
     const r: RemoteOrder = {
       id: n, name: `SHINE-${n}`, source_id: o.source_id, store_order_id: o.store_order_id, status: o.ready === 0 ? 'on_hold' : 'awaiting_payment', test: false,
-      total_price: '22.81', total_shipping: '6.91', cancelled_at: null,
+      total_price: '22.81', subtotal_price: 15.9, total_shipping: '0.00', cancelled_at: null,
       line_items: o.line_items.map((li: any, i: number) => ({ id: n * 10 + i, store_line_item_id: li.store_line_item_id, sku: li.sku, quantity: li.quantity })),
       fulfillments: [],
     }
@@ -517,6 +517,17 @@ describe('ShineOn tracking', () => {
     o.remote.line_items[1].tracking_company = 'USPS'
     expect((await (await refresh(o.id)).json()).shipments).toBe(2)
     expect((await shipments(o.id)).map(s => [s.lineKey, s.trackingNumber, s.carrier])).toEqual([[`${o.number}_1`, 'A-1', 'UPS'], [`${o.number}_2`, 'B-2', 'USPS']])
+  })
+
+  it('gives each line the parcel that names it, with the carrier read from its code', async () => {
+    const o = await sent(2)
+    o.remote.status = 'shipped'
+    o.remote.fulfillments = [
+      { tracking_number: 'GM-2', carrier_code: 'dhl_global_mail', line_items: [{ id: `${o.number}_2`, quantity: 1 }] },
+      { tracking_number: 'US-1', carrier_code: 'usps', line_items: [{ id: `${o.number}_1`, quantity: 1 }] },
+    ]
+    expect((await (await refresh(o.id)).json()).shipments).toBe(2)
+    expect((await shipments(o.id)).map(s => [s.lineKey, s.trackingNumber, s.carrier])).toEqual([[`${o.number}_1`, 'US-1', 'USPS'], [`${o.number}_2`, 'GM-2', 'DHL eCommerce']])
   })
 
   it('places no line when two order-level numbers cannot be told apart, and says so', async () => {

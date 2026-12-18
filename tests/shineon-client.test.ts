@@ -44,6 +44,21 @@ describe('ShineOn client helpers', () => {
     expect(o).toMatchObject({ id: '5594999', name: 'SHINE-5594999', total: 21.91, shipping: 6.91, test: false })
   })
 
+  it('reads the order as the live API answers it (12/18/2026, SHINE-5596347)', () => {
+    const o = orderOf({
+      id: 5586347, name: 'SHINE-5596347', status: 'in_production', store_order_id: 'LIT9354', source_id: 'LIT9354', url: 'https://app.shineon.com/orders/5596347',
+      subtotal_price: 16.5, total_shipping: '0.00', total_price: 23.41, total_tax: '0.00', test: false, cancelled_at: null,
+      line_items: [
+        { id: 8100359, store_line_item_id: 'LIT9354_1', sku: 'SO-9126706', quantity: 1, price: 13.5, properties: { 'Engraving Line 1': 'Hold tight' } },
+        { id: 8100360, title: 'Engraving', quantity: 1, price: 3 },
+      ],
+      fulfillments: [{ id: 5515176, carrier_code: 'dhl_global_mail', tracking_number: 'GM123', tracking_url: null, line_items: [{ id: 'LIT9354_1', quantity: 1 }] }],
+    })!
+    expect(o).toMatchObject({ id: '5586347', url: 'https://app.shineon.com/orders/5596347', total: 23.41, shipping: 6.91 })
+    expect(o.fulfillments).toEqual([{ number: 'GM123', company: 'DHL eCommerce', lineIds: ['LIT9354_1'] }])
+    expect(o.lines[1]).toMatchObject({ storeLineItemId: null, sku: null })
+  })
+
   it('names the order line our reference was sent under, with the re-send suffix', () => {
     expect(storeLineItemIdOf('LIT9001_1', 'LIT9001', 'LIT9001')).toBe('LIT9001_1')
     expect(storeLineItemIdOf('LIT9001_2', 'LIT9001', 'LIT9001-R2')).toBe('LIT9001_2-R2')
@@ -79,11 +94,23 @@ describe('engraving and SKU spec', () => {
 })
 
 describe('trackingByLine', () => {
-  const t = (number: string, company = 'USPS') => ({ number, company })
+  const t = (number: string, company = 'USPS', lineIds: string[] = []) => ({ number, company, lineIds })
+
+  it('gives each line the parcel that names it', () => {
+    const r = trackingByLine({ lines: [], fulfillments: [t('P1', 'DHL eCommerce', ['A_1']), t('P2', 'USPS', ['A_2'])] })
+    expect(r.byLine.get('A_1')).toEqual({ number: 'P1', company: 'DHL eCommerce' })
+    expect(r.byLine.get('A_2')).toEqual({ number: 'P2', company: 'USPS' })
+    expect(r.single).toBeNull()
+  })
+
+  it('places no number on a line two parcels name with different numbers', () => {
+    const r = trackingByLine({ lines: [], fulfillments: [t('P1', 'USPS', ['A_1']), t('P2', 'USPS', ['A_1'])] })
+    expect(r.byLine.has('A_1')).toBe(false)
+  })
 
   it('gives each line its own number when ShineOn lists one per line item', () => {
-    const r = trackingByLine({ lines: [{ id: '1', storeLineItemId: 'A_1', sku: 'SO-1', quantity: 1, tracking: t('N1') }, { id: '2', storeLineItemId: 'A_2', sku: 'SO-2', quantity: 1, tracking: t('N2') }], fulfillments: [] })
-    expect(r.byLine.get('A_2')).toEqual(t('N2'))
+    const r = trackingByLine({ lines: [{ id: '1', storeLineItemId: 'A_1', sku: 'SO-1', quantity: 1, tracking: { number: 'N1', company: 'USPS' } }, { id: '2', storeLineItemId: 'A_2', sku: 'SO-2', quantity: 1, tracking: { number: 'N2', company: 'USPS' } }], fulfillments: [] })
+    expect(r.byLine.get('A_2')).toEqual({ number: 'N2', company: 'USPS' })
     expect(r.single).toBeNull()
     expect(r.numbers).toEqual(['N1', 'N2'])
   })

@@ -43,11 +43,18 @@ export type ShineonOrderPayload = {
 }
 
 export type ShineonTracking = { number: string; company: string | null }
+/** A parcel; `lineIds` are the store_line_item_id of the lines it carries (ShineOn names them in `fulfillments[].line_items[].id`). */
+export type ShineonFulfillment = ShineonTracking & { lineIds: string[] }
 export type ShineonLine = { id: string | null; storeLineItemId: string | null; sku: string | null; quantity: number | null; tracking: ShineonTracking | null }
 export type ShineonOrder = {
+  /** The API's own id (5586347), not the number the dashboard shows (SHINE-5596347, /orders/5596347). */
   id: string; name: string | null; sourceId: string | null; storeOrderId: string | null; status: string | null; onHoldReason: string | null
-  total: number | null; shipping: number | null; test: boolean; cancelledAt: string | null; createdAt: string | null
-  lines: ShineonLine[]; fulfillments: ShineonTracking[]
+  /**
+   * `total_price`: goods, engraving and shipping. ShineOn's sales tax is added on its invoice only: `total_tax` reads "0.00" on every
+   * order (checked 12/18/2026 on 10 orders, paid and shipped ones too) and the public API has no invoice route.
+   */
+  total: number | null; shipping: number | null; test: boolean; cancelledAt: string | null; createdAt: string | null; url: string | null
+  lines: ShineonLine[]; fulfillments: ShineonFulfillment[]
 }
 export type ShineonArtwork = { minWidth: number | null; minHeight: number | null; width: number | null; height: number | null; maskUrl: string | null }
 export type ShineonSku = {
@@ -91,9 +98,21 @@ function num(v: unknown): number | null {
 
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : [])
 
+const CARRIERS: Record<string, string> = { dhl_global_mail: 'DHL eCommerce', dhl: 'DHL', usps: 'USPS', ups: 'UPS', fedex: 'FedEx', ups_mail_innovations: 'UPS Mail Innovations' }
+
 function trackingOf(o: any): ShineonTracking | null {
   const number = str(o?.tracking_number)
-  return number ? { number, company: str(o?.tracking_company) } : null
+  const code = str(o?.carrier_code)
+  return number ? { number, company: str(o?.tracking_company) ?? (code ? CARRIERS[code.toLowerCase()] ?? code : null) } : null
+}
+
+/** `total_shipping` reads "0.00" on most orders while `total_price` holds the shipping: it is the total less the goods then. */
+function shippingOf(o: any): number | null {
+  const own = num(o?.total_shipping)
+  if (own) return own
+  const total = num(o?.total_price)
+  const goods = num(o?.subtotal_price)
+  return total !== null && goods !== null && total >= goods ? Math.round((total - goods) * 100) / 100 : own
 }
 
 export function orderOf(o: any): ShineonOrder | null {
@@ -101,10 +120,13 @@ export function orderOf(o: any): ShineonOrder | null {
   if (!id) return null
   return {
     id, name: str(o?.name), sourceId: str(o?.source_id), storeOrderId: str(o?.store_order_id), status: str(o?.status), onHoldReason: str(o?.on_hold_reason),
-    total: num(o?.total_price), shipping: num(o?.total_shipping), test: o?.test === true || o?.test === 1 || o?.test === '1',
-    cancelledAt: str(o?.cancelled_at), createdAt: str(o?.created_at),
+    total: num(o?.total_price), shipping: shippingOf(o), test: o?.test === true || o?.test === 1 || o?.test === '1',
+    cancelledAt: str(o?.cancelled_at), createdAt: str(o?.created_at), url: str(o?.url),
     lines: list(o?.line_items).map(l => ({ id: str(l?.id), storeLineItemId: str(l?.store_line_item_id), sku: str(l?.sku), quantity: num(l?.quantity), tracking: trackingOf(l) })),
-    fulfillments: list(o?.fulfillments).map(trackingOf).filter((t): t is ShineonTracking => !!t),
+    fulfillments: list(o?.fulfillments).flatMap(f => {
+      const t = trackingOf(f)
+      return t ? [{ ...t, lineIds: list(f?.line_items).map(li => str(li?.id)).filter((x): x is string => !!x) }] : []
+    }),
   }
 }
 
@@ -304,13 +326,20 @@ export async function cancelOrder(apiKey: string, id: string): Promise<{ order: 
 }
 
 /**
- * The tracking of each of our lines: a line's own number when ShineOn gives one per line item, else the order's one number
- * when every parcel shares it. Several order-level numbers fit no line: a wrong tracking is worse than none.
+ * The tracking of each of our lines: the parcel that names the line (fulfillments[].line_items[].id = our store_line_item_id),
+ * else a line item's own number, else the order's one number when every parcel shares it. A line two parcels name with two
+ * numbers, or several order-level numbers, fit no line: a wrong tracking is worse than none.
  */
 export function trackingByLine(o: Pick<ShineonOrder, 'lines' | 'fulfillments'>): { byLine: Map<string, ShineonTracking>; single: ShineonTracking | null; numbers: string[] } {
   const byLine = new Map<string, ShineonTracking>()
-  for (const l of o.lines) if (l.storeLineItemId && l.tracking) byLine.set(l.storeLineItemId, l.tracking)
-  const all = [...o.fulfillments, ...o.lines.map(l => l.tracking).filter((t): t is ShineonTracking => !!t)]
+  const named = new Map<string, Set<string>>()
+  for (const f of o.fulfillments) for (const id of f.lineIds) named.set(id, (named.get(id) ?? new Set<string>()).add(f.number))
+  for (const l of o.lines) if (l.storeLineItemId && l.tracking && !named.has(l.storeLineItemId)) byLine.set(l.storeLineItemId, l.tracking)
+  named.forEach((numbers, id) => {
+    const f = o.fulfillments.find(x => x.lineIds.includes(id))!
+    if (numbers.size === 1) byLine.set(id, { number: f.number, company: f.company })
+  })
+  const all: ShineonTracking[] = [...o.fulfillments, ...o.lines.map(l => l.tracking).filter((t): t is ShineonTracking => !!t)]
   const numbers = Array.from(new Set(all.map(t => t.number)))
   return { byLine, single: numbers.length === 1 ? all[0] : null, numbers }
 }
