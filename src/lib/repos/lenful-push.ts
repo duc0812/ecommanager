@@ -11,11 +11,12 @@ import {
 } from '@/lib/repos/supplier-push-core'
 import {
   LENFUL_UNPAID_LABEL, LenfulError, cancelOrder, createOrder, currentTrackingByItem, designsFor, findOrderByExternalId, findVariant, getOrder, getTrackings,
-  getWallet, isCancelled, isLenfulSupplier, listStores, listVariants, mayCarryTracking, methodCodeOf, remoteStatusOf, searchProducts,
+  getWallet, isCancelled, isCancelledLabel, isLenfulSupplier, listStores, listVariants, mayCarryTracking, methodCodeOf, remoteStatusOf, searchProducts,
   type LenfulCatalogHit, type LenfulLineItem, type LenfulOrder, type LenfulOrderPayload, type LenfulStore,
 } from '@/lib/lenful'
 import { getLenfulSettings, hasLenfulKey } from '@/lib/lenful-settings'
 import { productsWithSuggestions } from '@/lib/repos/suppliers'
+import { applyRealSupplierCostSafely } from '@/lib/repos/supplier-real-cost'
 import { parseShipCountries, type PreviewIssue, type PreviewLine, type PushPreview, type PushView } from '@/lib/pgprints-shared'
 
 const NAME = 'Lenful'
@@ -277,6 +278,7 @@ export async function pushLenfulOrder(orderId: string, input: { payloadHash: str
     data: { status: 'CREATED', error: null, ...landedData(remote), responseJson: JSON.stringify({ duplicate: result.duplicate, order: remote }).slice(0, 200_000) },
   })
   const exported = await markPushExported({ id: reserved.id, orderId, supplierId, pushedAt: reserved.pushedAt, pushedById: input.userId })
+  await applyRealSupplierCostSafely(orderId, supplierId, isCancelledLabel)
   if (exported) await logHandoffEvent(orderId, `Chuyển supplier qua API (Lenful) — mã ${remote.code ?? remote.id}${result.duplicate ? ' (Lenful đã có đơn này)' : ''}`, input.userId)
   return { push: await viewOf(reserved.id), exported }
 }
@@ -399,6 +401,7 @@ async function refreshOne(apiKey: string, push: PushRow): Promise<{ found: boole
     throw e
   }
   if (landed) await markPushExported(push)
+  if (live) await applyRealSupplierCostSafely(push.orderId, push.supplierId, isCancelledLabel)
   if (!live || closed || !mayCarryTracking(remote)) return { found: true, shipments: 0 }
   const tracking = await applyTracking(apiKey, push, remote)
   if (tracking.note) await prisma.supplierOrderPush.update({ where: { id: push.id }, data: { error: tracking.note } })

@@ -16,8 +16,9 @@ import {
 } from '@/lib/repos/supplier-push-core'
 import { safeErrorText } from '@/lib/store-jobs'
 import { matchMerchizeTracking } from '@/lib/merchize-tracking'
+import { applyRealSupplierCostSafely } from '@/lib/repos/supplier-real-cost'
 import {
-  MerchizeError, cancelOrder, createOrder, getOrderDetail, getOrderTracking, isMerchizeSupplier, merchizeMissingMessage, merchizePrintingMethod, resolveMerchize,
+  MerchizeError, cancelOrder, createOrder, getOrderDetail, getOrderTracking, isMerchizeCancelled, isMerchizeSupplier, merchizeMissingMessage, merchizePrintingMethod, resolveMerchize,
   pushToProduction, searchCatalog, serializeOrderPayload,
   type MerchizeCatalogVariant, type MerchizeCredentials, type MerchizePrintingMethod, type MerchizeOrderItem, type MerchizeOrderPayload, type MerchizeTracking,
 } from '@/lib/merchize'
@@ -492,6 +493,7 @@ async function refreshOne(creds: MerchizeCredentials, push: PushRow): Promise<{ 
     throw e
   }
   if (landed) await markPushExported(push)
+  if (push.status !== 'CANCELLED') await applyRealSupplierCostSafely(push.orderId, push.supplierId, isMerchizeCancelled)
   if (push.status === 'CANCELLED') return { found: true, shipments: 0 }
   let tracking: MerchizeTracking[]
   try {

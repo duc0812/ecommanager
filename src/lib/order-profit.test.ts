@@ -66,11 +66,19 @@ describe('estimateOrderCostAndProfit', () => {
 })
 
 describe('manualBaseCost override', () => {
-  it('uses manualBaseCost over resolvedBaseCost in cogs', () => {
+  it('a manual cost is the whole supplier charge: no catalog shipping or import tax on top', () => {
     const result = computeOrderProfitFromDb(100, [
-      { qty: 1, resolvedSupplierId: 'sup1', resolvedBaseCost: 40, manualBaseCost: 25, resolvedShipFirst: 5, resolvedShipAdditional: 2, resolvedImportTax: 0 },
+      { qty: 1, resolvedSupplierId: 'sup1', resolvedBaseCost: 40, manualBaseCost: 25, resolvedShipFirst: 5, resolvedShipAdditional: 2, resolvedImportTax: 3 },
     ])
-    expect(result).toBeCloseTo(100 - 25 - 5, 2)
+    expect(result).toBeCloseTo(100 - 25, 2)
+  })
+
+  it('a line still on catalog cost beside manual lines of the same supplier pays its own first-item shipping', () => {
+    const result = computeOrderProfitFromDb(100, [
+      { qty: 2, resolvedSupplierId: 'merchize', resolvedBaseCost: 15, manualBaseCost: 22, resolvedShipFirst: 0, resolvedShipAdditional: 0, resolvedImportTax: 0 },
+      { qty: 1, resolvedSupplierId: 'merchize', resolvedBaseCost: 12, manualBaseCost: null, resolvedShipFirst: 6, resolvedShipAdditional: 2, resolvedImportTax: 1 },
+    ])
+    expect(result).toBeCloseTo(100 - 44 - 12 - 6 - 1, 2)
   })
 
   it('line with supplier and only a manual cost is not unmapped', () => {
@@ -115,5 +123,31 @@ describe('zero resolved base cost gets the 50% estimate (Reminiso tree topper / 
       { qty: 1, resolvedSupplierId: 'go3d', resolvedBaseCost: 0, manualBaseCost: 0, resolvedShipFirst: 0, resolvedShipAdditional: 0, resolvedImportTax: 0 },
     ])
     expect(result).toEqual({ knownCogs: 0, estimatedCogs: 0, profit: 100, hasUnmapped: false })
+  })
+})
+
+describe('shipping per supplier', () => {
+  it('another supplier\'s pieces do not stretch the additional-item fee', () => {
+    const result = computeOrderProfitFromDb(200, [
+      { qty: 1, resolvedSupplierId: 'merchize', resolvedBaseCost: 20, manualBaseCost: null, resolvedShipFirst: 6, resolvedShipAdditional: 3, resolvedImportTax: 0 },
+      { qty: 5, resolvedSupplierId: 'mango', resolvedBaseCost: 10, manualBaseCost: null, resolvedShipFirst: null, resolvedShipAdditional: null, resolvedImportTax: 0 },
+    ])
+    expect(result).toBe(200 - 20 - 50 - 6)
+  })
+
+  it('a zero-ship line of one supplier does not wipe another supplier\'s shipping', () => {
+    const result = computeOrderProfitFromDb(200, [
+      { qty: 1, resolvedSupplierId: 'jomall', resolvedBaseCost: 25, manualBaseCost: null, resolvedShipFirst: 0, resolvedShipAdditional: 0, resolvedImportTax: 0 },
+      { qty: 2, resolvedSupplierId: 'merchize', resolvedBaseCost: 20, manualBaseCost: null, resolvedShipFirst: 6, resolvedShipAdditional: 3, resolvedImportTax: 0.5 },
+    ])
+    expect(result).toBe(200 - 25 - 40 - 6 - 3 - 1)
+  })
+
+  it('each supplier ships its own parcel', () => {
+    const result = computeOrderProfitFromDb(200, [
+      { qty: 2, resolvedSupplierId: 'merchize', resolvedBaseCost: 20, manualBaseCost: null, resolvedShipFirst: 6, resolvedShipAdditional: 3, resolvedImportTax: 0 },
+      { qty: 1, resolvedSupplierId: 'lenful', resolvedBaseCost: 9, manualBaseCost: null, resolvedShipFirst: 5, resolvedShipAdditional: 2, resolvedImportTax: 0 },
+    ])
+    expect(result).toBe(200 - 40 - 9 - 9 - 5)
   })
 })

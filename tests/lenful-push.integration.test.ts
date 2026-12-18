@@ -647,3 +647,35 @@ describe('Lenful in the supplier handoff', () => {
     await expect(handoffOrderCsv(o.id, null)).rejects.toMatchObject({ code: 'LENFUL_API_ONLY' })
   })
 })
+
+describe('what Lenful really charged becomes the cost of the lines', () => {
+  const lineCosts = async (orderId: string) =>
+    (await prisma.orderLine.findMany({ where: { orderId }, orderBy: { linePosition: 'asc' } })).map(l => l.manualBaseCost)
+
+  it('the send writes the order total (goods, surcharge, shipping) on the line', async () => {
+    const o = await makeOrder()
+    expect((await pushFresh(o.id)).status).toBe(200)
+    expect(await lineCosts(o.id)).toEqual([14.5])
+  })
+
+  it('a refresh brings a changed total, split over the lines the order carried', async () => {
+    const o = await makeOrder({ lines: 2 })
+    await pushFresh(o.id)
+    const r = remote[remote.length - 1]
+    r.revenue_total = 3100
+    await refresh(o.id)
+    const costs = await lineCosts(o.id)
+    expect(costs.reduce((s: number, c) => s + (c ?? 0), 0)).toBeCloseTo(31, 4)
+  })
+
+  it('an order Lenful cancelled charges nothing new', async () => {
+    const o = await makeOrder()
+    await pushFresh(o.id)
+    await prisma.orderLine.updateMany({ where: { orderId: o.id }, data: { manualBaseCost: null } })
+    const r = remote[remote.length - 1]
+    r.workflow_status = 'cancel'
+    r.revenue_total = 9999
+    await refresh(o.id)
+    expect(await lineCosts(o.id)).toEqual([null])
+  })
+})

@@ -244,6 +244,9 @@ export async function getOrderDetail(creds: MerchizeCredentials, externalNumber:
   }
 }
 
+/** Merchize's own cancel states (cancelled_production, cancelled_fulfillment…): such an order is not charged. */
+export const isMerchizeCancelled = (status: string | null | undefined) => /^cancel/i.test(status ?? '')
+
 export async function getOrderTracking(creds: MerchizeCredentials, externalNumber: string, identifier: string): Promise<MerchizeTracking[]> {
   const q = new URLSearchParams({ external_number: externalNumber, identifier })
   let json: any

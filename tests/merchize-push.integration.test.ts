@@ -797,7 +797,7 @@ describe('nightly Merchize tracking pull', () => {
   it('runs in the shared nightly sync beside Bondre and Printway', async () => {
     const { o } = await pushedOrder()
     const results = await syncApiSupplierTracking()
-    expect(results.map(r => r.name)).toEqual(['Bondre', 'Printway', 'Merchize', 'CatKissFish', 'Lenful', 'VNEpacket (Gỗ 3D, In House)'])
+    expect(results.map(r => r.name)).toEqual(['Bondre', 'Printway', 'Merchize', 'CatKissFish', 'Lenful', 'Printposs', 'Toaddit', 'VNEpacket (Gỗ 3D, In House)'])
     expect(results.find(r => r.name === 'Merchize')).toMatchObject({ pushes: expect.any(Number) })
     expect(await prisma.shipment.findFirstOrThrow({ where: { orderId: o.id } })).toMatchObject({ trackingNumber: '9400111' })
   })
@@ -812,5 +812,59 @@ describe('Merchize dropship lines', () => {
     const issue = p.issues.find((i: any) => i.code === 'DROPSHIP')
     expect(issue?.level).toBe('warning')
     expect(issue?.message).toMatch(/Dropship — gửi bằng CSV hoặc Bondre/)
+  })
+})
+
+describe('what Merchize really charged becomes the cost of the lines', () => {
+  const charging = (totals: Record<string, { total: number | null; status?: string }>) => (call: Call): Reply => {
+    if (call.path.endsWith('/order/external/orders/order-detail')) {
+      const n = call.query.get('external_number') ?? ''
+      const t = totals[n]
+      if (!remoteOrders.has(n) || !t) return { status: 200, json: { success: false, message: 'Order does not exist' } }
+      return { status: 200, json: { success: true, data: {
+        _id: `mz-${n}`, code: `RX-${n}`, order_status: t.status ?? 'in_production',
+        fulfillment_cost: { fulfillment_cost: 9.5, shipping_cost: 4.69, usps_peak_surcharge: 0.4, import_tax: 0, total: t.total },
+      } } }
+    }
+    return defaultHandler(call)
+  }
+
+  it('the refresh writes the whole charge (goods, shipping, surcharges) on the line it carried', async () => {
+    const { o, line } = await pushedOrder()
+    handler = charging({ [o.number]: { total: 14.59 } })
+    expect((await refresh(o.id)).status).toBe(200)
+    expect((await prisma.orderLine.findUniqueOrThrow({ where: { id: line.id } })).manualBaseCost).toBe(14.59)
+  })
+
+  it('each send of an order charges the lines it carried; another supplier\'s line keeps its cost', async () => {
+    const o = await makeOrder()
+    const first = await prisma.orderLine.findFirstOrThrow({ where: { orderId: o.id } })
+    const lineId = await addOpenLine(o, first)
+    const other = await prisma.supplier.upsert({ where: { code: 'mz-other-test' }, create: { name: 'Other', code: 'mz-other-test' }, update: {} })
+    await prisma.orderLine.create({ data: {
+      orderId: o.id, shopifyLineId: `mzl-other-${seq}`, productTitle: 'Mango Blanket', qty: 1, linePosition: 3, unitPrice: 40,
+      resolvedSupplierId: other.id, resolvedSupplierSku: 'BLANKET-M', resolvedBaseCost: 18, customized: false,
+    } })
+    await prisma.designTask.create({ data: { orderId: o.id, shopifyLineId: `mzl-other-${seq}`, taskKey: `${o.number}_3`, status: 'NEW' } })
+    await push(o.id, (await (await preview(o.id)).json()).payloadHash)
+    await approveOpenLine(o, lineId)
+    await push(o.id, (await (await preview(o.id)).json()).payloadHash)
+    handler = charging({ [o.number]: { total: 14.59 }, [`${o.number}-R2`]: { total: 12.1 } })
+
+    expect((await syncMerchizeTracking()).found).toBeGreaterThanOrEqual(2)
+    const lines = await prisma.orderLine.findMany({ where: { orderId: o.id }, orderBy: { linePosition: 'asc' } })
+    expect(lines.map(l => l.manualBaseCost)).toEqual([14.59, 12.1, null])
+    await prisma.order.delete({ where: { id: o.id } })
+    await prisma.supplier.delete({ where: { id: other.id } })
+  })
+
+  it('an order Merchize has not costed yet or has cancelled leaves the line as it was', async () => {
+    const waiting = await pushedOrder()
+    const cancelled = await pushedOrder()
+    handler = charging({ [waiting.o.number]: { total: null, status: 'unfulfilled' }, [cancelled.o.number]: { total: 14.59, status: 'cancelled_production' } })
+    await refresh(waiting.o.id)
+    await refresh(cancelled.o.id)
+    expect((await prisma.orderLine.findUniqueOrThrow({ where: { id: waiting.line.id } })).manualBaseCost).toBeNull()
+    expect((await prisma.orderLine.findUniqueOrThrow({ where: { id: cancelled.line.id } })).manualBaseCost).toBeNull()
   })
 })

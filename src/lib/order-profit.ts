@@ -19,16 +19,29 @@ export type OrderCostEstimate = {
   hasUnmapped: boolean
 }
 
+/**
+ * Base cost plus shipping and import tax. A manual base cost is what the supplier really charged for the line, shipping and
+ * surcharges included, so it adds nothing more. Shipping is counted per supplier: each supplier ships its own parcel, so the
+ * first-item fee of one supplier's line never stretches over another supplier's pieces.
+ */
 export function computeKnownOrderCogs(lines: OrderLineForProfit[]): number {
-  const totalQty = lines.reduce((s, l) => s + l.qty, 0)
   const baseCost = lines.reduce((s, l) => s + (effectiveBaseCost(l) ?? 0) * l.qty, 0)
 
-  const dominantLine = lines.find(l => l.resolvedShipFirst !== null) ?? null
-  const shipFirst = dominantLine?.resolvedShipFirst ?? 0
-  const shipAdditional = dominantLine?.resolvedShipAdditional ?? 0
-  const shipping = shipFirst + shipAdditional * Math.max(0, totalQty - 1)
+  const bySupplier = new Map<string, OrderLineForProfit[]>()
+  for (const line of lines) {
+    if (line.manualBaseCost != null) continue
+    const key = line.resolvedSupplierId ?? ''
+    bySupplier.set(key, [...(bySupplier.get(key) ?? []), line])
+  }
 
-  const importTax = lines.reduce((s, l) => s + (l.resolvedImportTax ?? 0) * l.qty, 0)
+  let shipping = 0
+  let importTax = 0
+  for (const group of Array.from(bySupplier.values())) {
+    const qty = group.reduce((s, l) => s + l.qty, 0)
+    const dominantLine = group.find(l => l.resolvedShipFirst !== null)
+    if (dominantLine) shipping += (dominantLine.resolvedShipFirst ?? 0) + (dominantLine.resolvedShipAdditional ?? 0) * Math.max(0, qty - 1)
+    importTax += group.reduce((s, l) => s + (l.resolvedImportTax ?? 0) * l.qty, 0)
+  }
   return baseCost + shipping + importTax
 }
 

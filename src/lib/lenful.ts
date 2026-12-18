@@ -66,6 +66,9 @@ export function remoteStatusOf(o: Pick<LenfulOrder, 'status' | 'paymentStatus'>)
 
 export const isCancelled = (o: Pick<LenfulOrder, 'status'>) => o.status === 'cancel'
 
+/** The same, read back from the label remoteStatusOf stored on a push. */
+export const isCancelledLabel = (label: string | null | undefined) => !!label && label.split(' · ')[0] === STATUS_LABELS.cancel
+
 /** A number is read once the order left "pending": Lenful hands it out in production, and a cancelled order's must not reach the shopper. */
 export const mayCarryTracking = (o: Pick<LenfulOrder, 'status'>) => !isCancelled(o) && o.status !== 'pending'
 
