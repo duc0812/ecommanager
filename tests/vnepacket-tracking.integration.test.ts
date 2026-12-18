@@ -203,6 +203,17 @@ describe('syncVnepacketTracking', () => {
       ])
     })
 
+    it('spreads a parcel filed under the first line key over the lines of that supplier that have none of their own', async () => {
+      const order = await makeOrder(7304, [{ supplier: GO3D, exported: true }, { supplier: GO3D, exported: true }, { supplier: INHOUSE, exported: true }])
+      await price(order.id, 1, { resolvedBaseCost: 7.23 })
+      await price(order.id, 2, { resolvedBaseCost: 5.47, qty: 2 })
+      await price(order.id, 3, { resolvedBaseCost: 20 })
+      known['#LIT7304_1'] = tracking('92000000000000000000741', ['DEPARTED FACILITY'], null, { id: 'HPW2612GZ5T', total: 15 })
+
+      expect(await syncVnepacketTracking()).toMatchObject({ found: 1, costs: 2 })
+      expect((await linesOf(order.id)).map(l => l.manualBaseCost)).toEqual([12.23, 10.47, null])
+    })
+
     it('gives each line its own parcel and writes nothing while VNEpacket quotes no fee', async () => {
       const order = await makeOrder(7303, [{ supplier: GO3D, exported: true }, { supplier: GO3D, exported: true }])
       await price(order.id, 1, { resolvedBaseCost: 5.47 })

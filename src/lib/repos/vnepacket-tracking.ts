@@ -150,7 +150,8 @@ export async function syncVnepacketTracking(opts: { orderNumber?: string; withLi
       const wholeOrder = open.length === sent.length && new Set(sent.map(l => l.exportedToSupplierId)).size === 1 && Array.from(byLine.values()).every(t => !t)
         ? await findLineTracking(session, orderReferences(order.shopifyOrderNumber))
         : null
-      const parcels = new Map<string, Parcel>()
+      const parcels = new Map<string, Parcel & { supplierId: string }>()
+      const loose: typeof open = []
       for (const line of open) {
         const lineKey = keys.get(line.shopifyLineId) as string
         const t = byLine.get(line.shopifyLineId) ?? wholeOrder
@@ -158,11 +159,17 @@ export async function syncVnepacketTracking(opts: { orderNumber?: string; withLi
         const ok = t ? await writeShipment(order, line, lineKey, line.exportedToSupplierId as string, t) : false
         if (ok) written++
         lines.push({ lineKey, reference: t?.reference ?? null, trackingNumber: t?.trackingNumber ?? null, status: t ? shipmentStatusOf(t) : null, written: ok })
-        if (t?.parcelId && t.fee != null) {
-          const parcel = parcels.get(t.parcelId) ?? { id: t.parcelId, fee: t.fee, shopifyLineIds: [] }
+        if (!t) loose.push(line)
+        else if (t.parcelId && t.fee != null) {
+          const parcel = parcels.get(t.parcelId) ?? { id: t.parcelId, fee: t.fee, shopifyLineIds: [], supplierId: line.exportedToSupplierId as string }
           parcel.shopifyLineIds.push(line.shopifyLineId)
           parcels.set(t.parcelId, parcel)
         }
+      }
+      // Gỗ 3D files a one-box order under its first line key (#REMI1455_1 held all 5 pieces): a line with no parcel of its own
+      // rides in the parcels of its supplier's other lines, so the fee is spread over every piece instead of landing on one line.
+      for (const parcel of Array.from(parcels.values())) {
+        for (const line of loose) if (line.exportedToSupplierId === parcel.supplierId) parcel.shopifyLineIds.push(line.shopifyLineId)
       }
       costs += await applyParcelFeeCostSafely(order.id, Array.from(parcels.values()))
       failedInARow = 0
