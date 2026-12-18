@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { forbidden, getAuthUser, unauthorized } from '@/lib/api-auth'
+import { forbidden } from '@/lib/api-auth'
+import { requireOrderScope } from '@/lib/order-scope'
 import { canHandoffToSupplier } from '@/lib/roles'
 import { pushShineonOrder } from '@/lib/repos/shineon-push'
 import { pushErrorResponse } from '@/lib/pgprints-http'
 
 export async function POST(req: NextRequest, { params }: { params: { orderId: string } }) {
-  const user = await getAuthUser(req)
-  if (!user) return unauthorized()
+  const scope = await requireOrderScope(req, params.orderId)
+  if ('error' in scope) return scope.error
+  const { user } = scope
   if (!canHandoffToSupplier(user.role, user.permissions)) return forbidden('Chỉ Admin hoặc người có quyền CSV Export được gửi đơn sang xưởng.')
   const body = await req.json().catch(() => null)
   if (!body || body.confirm !== true) return NextResponse.json({ error: 'Cần xác nhận gửi đơn (confirm: true)', code: 'NOT_CONFIRMED' }, { status: 400 })
