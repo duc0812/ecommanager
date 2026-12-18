@@ -5,6 +5,7 @@ import { SHIPMENT_STATUS_PENDING } from '@/lib/tracking/build-shipments'
 import type { OrderRow } from '@/lib/fulfillment/build-fulfill-plan'
 import { VnepacketError, getTracking, lineReferences, orderReferences, shipmentStatusOf, type VnepacketSession, type VnepacketTracking } from '@/lib/vnepacket'
 import { getVnepacketSettings, hasVnepacketAccount, vnepacketSession } from '@/lib/vnepacket-settings'
+import { applyParcelFeeCostSafely, type Parcel } from '@/lib/repos/parcel-fee-cost'
 
 /**
  * The suppliers whose parcels go out on the shop's VNEpacket account: prod "Gỗ 3D VN" (code 3) and "Litzzy Inhouse";
@@ -29,7 +30,7 @@ export async function findVnepacketSuppliers() {
 
 export type VnepacketLineResult = { lineKey: string; reference: string | null; trackingNumber: string | null; status: string | null; written: boolean }
 
-export type VnepacketSyncResult = { pushes: number; found: number; shipments: number; skipped?: string; lines?: VnepacketLineResult[]; errors?: string[] }
+export type VnepacketSyncResult = { pushes: number; found: number; shipments: number; costs?: number; skipped?: string; lines?: VnepacketLineResult[]; errors?: string[] }
 
 export function checkpointsOf(t: VnepacketTracking) {
   return [...t.events]
@@ -101,7 +102,8 @@ export async function findLineTracking(session: VnepacketSession, references: st
 
 /**
  * Tracking of every line sent to a VNEpacket supplier that has not been delivered: the parcel is looked up by the line key
- * the supplier sheet uses, and lands on the line's Shipment (number, status, checkpoints).
+ * the supplier sheet uses, and lands on the line's Shipment (number, status, checkpoints). What HPW charged for the parcel
+ * goes into the cost of the lines in it (parcel-fee-cost.ts).
  */
 export async function syncVnepacketTracking(opts: { orderNumber?: string; withLines?: boolean } = {}): Promise<VnepacketSyncResult> {
   const suppliers = await findVnepacketSuppliers()
@@ -129,6 +131,7 @@ export async function syncVnepacketTracking(opts: { orderNumber?: string; withLi
   let checked = 0
   let found = 0
   let written = 0
+  let costs = 0
   let failedInARow = 0
   let stop = false
   for (const order of orders) {
@@ -147,6 +150,7 @@ export async function syncVnepacketTracking(opts: { orderNumber?: string; withLi
       const wholeOrder = open.length === sent.length && new Set(sent.map(l => l.exportedToSupplierId)).size === 1 && Array.from(byLine.values()).every(t => !t)
         ? await findLineTracking(session, orderReferences(order.shopifyOrderNumber))
         : null
+      const parcels = new Map<string, Parcel>()
       for (const line of open) {
         const lineKey = keys.get(line.shopifyLineId) as string
         const t = byLine.get(line.shopifyLineId) ?? wholeOrder
@@ -154,7 +158,13 @@ export async function syncVnepacketTracking(opts: { orderNumber?: string; withLi
         const ok = t ? await writeShipment(order, line, lineKey, line.exportedToSupplierId as string, t) : false
         if (ok) written++
         lines.push({ lineKey, reference: t?.reference ?? null, trackingNumber: t?.trackingNumber ?? null, status: t ? shipmentStatusOf(t) : null, written: ok })
+        if (t?.parcelId && t.fee != null) {
+          const parcel = parcels.get(t.parcelId) ?? { id: t.parcelId, fee: t.fee, shopifyLineIds: [] }
+          parcel.shopifyLineIds.push(line.shopifyLineId)
+          parcels.set(t.parcelId, parcel)
+        }
       }
+      costs += await applyParcelFeeCostSafely(order.id, Array.from(parcels.values()))
       failedInARow = 0
     } catch (e: any) {
       errors.push(`${order.shopifyOrderNumber.replace(/^#/, '')}: ${e?.message ?? e}`)
@@ -164,7 +174,7 @@ export async function syncVnepacketTracking(opts: { orderNumber?: string; withLi
     }
   }
   if (errors.length > 0) console.error(`[vnepacket] ${errors.length} line(s) failed: ${errors.slice(0, 5).join('; ')}`)
-  return { pushes: checked, found, shipments: written, ...(opts.withLines ? { lines } : {}), ...(errors.length > 0 ? { errors: errors.slice(0, 20) } : {}) }
+  return { pushes: checked, found, shipments: written, costs, ...(opts.withLines ? { lines } : {}), ...(errors.length > 0 ? { errors: errors.slice(0, 20) } : {}) }
 }
 
 /**

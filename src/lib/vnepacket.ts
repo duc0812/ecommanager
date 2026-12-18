@@ -23,6 +23,10 @@ export type VnepacketEvent = { time: string; desc: string; location: string | nu
 
 export type VnepacketTracking = {
   reference: string
+  /** VNEpacket's own id of the parcel ("HPW2612C3YS"); one parcel can be found under several references. */
+  parcelId: string | null
+  /** What HPW charges for the parcel in USD: base fee + oversize + insurance + IOSS, the answer's `total`. */
+  fee: number | null
   trackingNumber: string | null
   carrier: string | null
   status: string | null
@@ -32,6 +36,12 @@ export type VnepacketTracking = {
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+
+// The API sends floats like 12.850000000000001.
+function money(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null
+}
 
 // Errors come back as HTTP 200 with {status: "error" | "fail", message}.
 const AUTH_MESSAGE = /authori[sz]|token|unauthori[sz]ed|expired|jwt/i
@@ -120,6 +130,8 @@ export function parseTracking(reference: string, json: any): VnepacketTracking {
     .filter((e: VnepacketEvent) => e.desc || e.time)
   return {
     reference,
+    parcelId: str(json?.reference_id),
+    fee: money(json?.total),
     trackingNumber: str(t.tracking_number),
     carrier: str(t.carrier),
     status: str(t.status),

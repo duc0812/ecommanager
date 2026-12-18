@@ -73,6 +73,15 @@ describe('getTracking', () => {
     expect(tracking?.events[0]).toEqual({ time: '2024-08-30 11:40:00', desc: 'DELIVERED FRONT DOOR/PORCH', location: 'AIEA HI 96701' })
   })
 
+  it('reads the parcel id and what HPW charges for it, rounded to cents', async () => {
+    stubFetch(() => json({ ...DOC_TRACKING, reference_id: 'HPW2611JDM2', shipment_id: 'HPWID2688200000137', client_reference_id: '#LIT5880', total: 12.850000000000001 }))
+    const { tracking } = await getTracking(session(), '#LIT5880')
+    expect(tracking).toMatchObject({ parcelId: 'HPW2611JDM2', fee: 12.85 })
+    expect(parseTracking('x', DOC_TRACKING)).toMatchObject({ parcelId: null, fee: null })
+    expect(parseTracking('x', { ...DOC_TRACKING, total: 0 }).fee).toBeNull()
+    expect(parseTracking('x', { ...DOC_TRACKING, total: '9.9' }).fee).toBe(9.9)
+  })
+
   it('encodes the # of a reference', async () => {
     const mock = stubFetch(() => json(DOC_TRACKING))
     await getTracking(session(), '#LIT5202')

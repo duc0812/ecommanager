@@ -2,6 +2,8 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import { prisma } from '@/lib/db'
 import { syncVnepacketTracking, vnepacketShipmentRows } from '@/lib/repos/vnepacket-tracking'
 import { VNEPACKET_KEYS, saveVnepacketSettings } from '@/lib/vnepacket-settings'
+import { FEE_INCLUDED_SKUS_KEY } from '@/lib/repos/parcel-fee-cost'
+import { saveSetting } from '@/lib/token-store'
 
 const SHOP = 'vnep-store.myshopify.com'
 const PROJECT = 'proj_vnep'
@@ -28,8 +30,9 @@ async function makeOrder(number: number, lines: Array<{ supplier: string | null;
   })
 }
 
-const tracking = (number: string, events: string[], status: string | null = null) => ({
+const tracking = (number: string, events: string[], status: string | null = null, parcel?: { id: string; total: number }) => ({
   status: 'success', message: 'get tracking success',
+  ...(parcel ? { reference_id: parcel.id, total: parcel.total } : {}),
   tracking: {
     tracking_number: number, carrier: null, label_path: null, is_checkin: true, status,
     events: { statusDetails: events.map((d, i) => ({ description: d, date: `2026-11-1${2 - i} 08:00:00`, location: 'US' })) },
@@ -165,6 +168,51 @@ describe('syncVnepacketTracking', () => {
     await row(c.id, 7103, 1, { trackingNumber: 'T-OTHER', status: 'DELIVERED' })
 
     expect(Array.from(await vnepacketShipmentRows(storeId))).toEqual([['LIT7101', [{ lineKey: 'LIT7101_1', tracking: 'T-1' }]]])
+  })
+
+  describe('what HPW charged for the parcel goes into the cost of the lines in it', () => {
+    const linesOf = (orderId: string) => prisma.orderLine.findMany({ where: { orderId }, orderBy: { linePosition: 'asc' }, select: { manualBaseCost: true, resolvedBaseCost: true } })
+    const price = (orderId: string, n: number, data: Record<string, unknown>) => prisma.orderLine.updateMany({ where: { orderId, shopifyLineId: lineId(Number(orderId.split('-').pop()), n) }, data })
+
+    afterEach(async () => { await prisma.appSetting.deleteMany({ where: { key: FEE_INCLUDED_SKUS_KEY } }) })
+
+    it('adds each line its share of a whole-order parcel on top of its catalog price', async () => {
+      const order = await makeOrder(7301, [{ supplier: INHOUSE, exported: true }, { supplier: INHOUSE, exported: true }])
+      await price(order.id, 1, { resolvedBaseCost: 22 })
+      await price(order.id, 2, { resolvedBaseCost: 18, qty: 2 })
+      known['#LIT7301'] = tracking('UUS6BB0000301', ['DEPARTED FACILITY'], '_in_transit', { id: 'HPW2611JDM2', total: 12.850000000000001 })
+
+      expect(await syncVnepacketTracking()).toMatchObject({ found: 2, costs: 2 })
+      expect((await linesOf(order.id)).map(l => l.manualBaseCost)).toEqual([26.2833, 22.2833])
+      expect(await syncVnepacketTracking({ orderNumber: 'LIT7301' })).toMatchObject({ costs: 0 })
+    })
+
+    it('leaves a fee-included SKU and a line with no catalog price alone, while their pieces still take their share', async () => {
+      const order = await makeOrder(7302, [{ supplier: GO3D, exported: true }, { supplier: GO3D, exported: true }, { supplier: GO3D, exported: true }])
+      await price(order.id, 1, { resolvedBaseCost: 7.23, resolvedSupplierSku: 'TREE-TOPPER-8IN-LED' })
+      await price(order.id, 2, { resolvedBaseCost: 25, resolvedSupplierSku: 'WALL-CLOCK-8IN' })
+      await price(order.id, 3, { resolvedBaseCost: 0, resolvedSupplierSku: 'HANGING-RACK-18X14.4IN' })
+      await saveSetting(FEE_INCLUDED_SKUS_KEY, JSON.stringify(['WALL-CLOCK-8IN']))
+      known['#LIT7302'] = tracking('UUS6BB0000302', ['DEPARTED FACILITY'], '_in_transit', { id: 'HPW2612C3YS', total: 15 })
+
+      expect(await syncVnepacketTracking()).toMatchObject({ found: 3, costs: 1 })
+      expect(await linesOf(order.id)).toEqual([
+        { resolvedBaseCost: 7.23, manualBaseCost: 12.23 },
+        { resolvedBaseCost: 25, manualBaseCost: null },
+        { resolvedBaseCost: 0, manualBaseCost: null },
+      ])
+    })
+
+    it('gives each line its own parcel and writes nothing while VNEpacket quotes no fee', async () => {
+      const order = await makeOrder(7303, [{ supplier: GO3D, exported: true }, { supplier: GO3D, exported: true }])
+      await price(order.id, 1, { resolvedBaseCost: 5.47 })
+      await price(order.id, 2, { resolvedBaseCost: 5.47 })
+      known['#LIT7303_1'] = tracking('92000000000000000000731', ['DEPARTED FACILITY'], null, { id: 'HPW1', total: 9.35 })
+      known['#LIT7303_2'] = tracking('92000000000000000000732', ['SHIPMENT LABEL CREATED'])
+
+      expect(await syncVnepacketTracking()).toMatchObject({ found: 2, costs: 1 })
+      expect((await linesOf(order.id)).map(l => l.manualBaseCost)).toEqual([14.82, null])
+    })
   })
 
   it('does nothing without an account', async () => {
