@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  ShineonError, createOrder, findSku, getOrder, isCancelledLabel, isOnHoldLabel, isShineonSupplier, listSkus, mayCarryTracking, orderOf,
+  ShineonError, createOrder, engravingLinesOf, findSku, skuOf, skuSpecOf, getOrder, isCancelledLabel, isOnHoldLabel, isShineonSupplier, listSkus, mayCarryTracking, orderOf,
   remoteStatusOf, shippingMethodOf, trackingByLine,
 } from '@/lib/shineon'
 import { isShipmentWebhookKey, sentLineRefs, shipmentWebhookKey, storeLineItemIdOf } from '@/lib/repos/shineon-push'
@@ -55,6 +55,26 @@ describe('ShineOn client helpers', () => {
       requestJson: JSON.stringify({ order: { line_items: [{ store_line_item_id: 'X_1' }, { store_line_item_id: 'X_2' }] } }),
     }
     expect(Array.from(sentLineRefs(push).entries())).toEqual([['s1', 'X_1'], ['s2', 'X_2']])
+  })
+})
+
+describe('engraving and SKU spec', () => {
+  it('reads the engraving lines in order and drops empty ones and other attributes', () => {
+    const attrs = JSON.stringify([
+      { key: 'Engraving Line 2', value: ' in times of need. ' }, { key: '+ Gift note', value: 'hi' }, { key: 'Engraving Line 1', value: 'Hold tight' },
+      { key: 'engraving line 3', value: '' }, { key: '_product_url', value: 'https://x' },
+    ])
+    expect(engravingLinesOf(attrs)).toEqual([{ key: 'Engraving Line 1', value: 'Hold tight' }, { key: 'Engraving Line 2', value: 'in times of need.' }])
+    expect(engravingLinesOf(null)).toEqual([])
+    expect(engravingLinesOf('not json')).toEqual([])
+  })
+
+  it('reads the engraving count and artwork size of a SKU', () => {
+    const s = skuOf({ sku: 'SO-1', product_id: 99, base_cost: '16.50', properties: { engravings: '2' }, artwork: { upload_min_width: '1000', upload_min_height: '1800', optimized_width: 1400, optimized_height: 2500, mask_src_url: 'https://cdn/x.png' } })!
+    expect(s).toMatchObject({ productId: '99', engravings: 2, artwork: { minWidth: 1000, minHeight: 1800, width: 1400, height: 2500, maskUrl: 'https://cdn/x.png' } })
+    expect(skuSpecOf(s)).toBe('khắc 2 dòng · file ≥ 1000×1800 (chuẩn 1400×2500)')
+    expect(skuSpecOf(skuOf({ sku: 'SO-2' })!)).toBeNull()
+    expect(skuSpecOf(skuOf({ sku: 'SO-3', properties: { engravings: '0' } })!)).toBe('không khắc')
   })
 })
 

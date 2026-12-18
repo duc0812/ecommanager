@@ -43,7 +43,7 @@ let calls: Call[] = []
 let handler: (call: Call) => Reply
 let remote: RemoteOrder[] = []
 let nextId = 1
-let skus: { sku: string; title: string; product_title?: string; variant_title?: string; base_cost: string }[] = []
+let skus: { sku: string; title: string; product_title?: string; variant_title?: string; base_cost: string; properties?: Record<string, string>; artwork?: Record<string, string> }[] = []
 
 const err = (status: number, error: string): Reply => ({ status, json: { error } })
 
@@ -116,7 +116,7 @@ const notify = async (body: unknown, key: string | null = shipmentWebhookKey()) 
 const codes = (issues: { code: string }[]) => issues.map(i => i.code)
 const pushRow = (orderId: string) => prisma.supplierOrderPush.findFirstOrThrow({ where: { orderId }, orderBy: { createdAt: 'desc' } })
 
-async function makeOrder(opts: { approved?: boolean; country?: string; lines?: number; zip?: string | null; art?: boolean } = {}) {
+async function makeOrder(opts: { approved?: boolean; country?: string; lines?: number; zip?: string | null; art?: boolean; engraving?: string[] } = {}) {
   seq++
   const id = `gid://test/Order/so-${seq}`
   const number = `#SO${1000 + seq}`
@@ -135,6 +135,7 @@ async function makeOrder(opts: { approved?: boolean; country?: string; lines?: n
         shopifyLineId: lineId, productTitle: `Love Knot Necklace ${i + 1}`, variantTitle: 'Standard Box', qty: 1, linePosition: i + 1, unitPrice: 29.95,
         resolvedSupplierId: SUP, resolvedSupplierSku: SKU, customized: true, imageUrl: 'https://cdn.shopify.com/s/files/necklace.jpg',
         designDriveLink: opts.approved === false ? null : '/api/design-studio/file/placeholder', designNote: i === 0 ? 'internal CS note' : null,
+        customAttributesJson: opts.engraving ? JSON.stringify([...opts.engraving.map((value, n) => ({ key: `Engraving Line ${n + 1}`, value })), { key: '+ Gift note', value: '' }]) : null,
       })) },
       designTasks: { create: lineIds.map((lineId, i) => ({ shopifyLineId: lineId, taskKey: `SO${1000 + seq}_${i + 1}`, status: opts.approved === false ? 'REVIEW' : 'DONE' })) },
     },
@@ -197,6 +198,8 @@ beforeEach(async () => {
   skus = [
     { sku: SO_SKU, title: 'Viking Dad To Daughter Gift', product_title: 'Love Knot Necklace', variant_title: 'Standard Box', base_cost: '15.00' },
     { sku: 'SO-20021', title: 'Alluring Beauty Necklace', base_cost: '14.50' },
+    { sku: 'SO-9126706', title: 'Dog Tag Necklace - Engraving', variant_title: 'Military Chain (Silver) / Yes', base_cost: '16.50', properties: { engravings: '2' }, artwork: { upload_min_width: '2000', upload_min_height: '3000', optimized_width: '2400', optimized_height: '4300' } },
+    { sku: 'SO-9126699', title: 'Dog Tag Necklace - Engraving', variant_title: 'Military Chain (Silver) / No', base_cost: '13.50', properties: { engravings: '0' } },
   ]
   handler = defaultHandler
   vi.stubGlobal('fetch', vi.fn(async (input: any, init?: RequestInit) => {
@@ -313,6 +316,43 @@ describe('ShineOn preview', () => {
   it('needs a zip, which ShineOn requires', async () => {
     const o = await makeOrder({ zip: null })
     expect(codes((await previewJson(o.id)).issues)).toContain('ADDRESS_ZIP')
+  })
+})
+
+describe('ShineOn engraving', () => {
+  it('sends the engraving lines as ShineOn names them, beside the print file, and shows them before the send', async () => {
+    await setProduct({ apiSku: 'SO-9126706' })
+    const o = await makeOrder({ engraving: ['Hold tight', 'in times of need.'] })
+    const p = await previewJson(o.id)
+    const props = p.payload.order.line_items[0].properties
+    expect(props).toMatchObject({ 'Engraving Line 1': 'Hold tight', 'Engraving Line 2': 'in times of need.' })
+    expect(props.print_url).toMatch(/\/api\/public\/artwork\//)
+    expect(Object.keys(props)).not.toContain('+ Gift note')
+    expect(p.issues.find((i: any) => i.code === 'ENGRAVING_TEXT').message).toContain('"Hold tight" / "in times of need."')
+    expect(p.issues.find((i: any) => i.code === 'SO_ARTWORK_SMALL').message).toContain('1800×2400px nhỏ hơn mức ShineOn nhận cho SKU SO-9126706 (tối thiểu 2000×3000, chuẩn 2400×4300)')
+    expect(p.canPush).toBe(true)
+  })
+
+  it('refuses engraving text on a SKU that does not engrave', async () => {
+    await setProduct({ apiSku: 'SO-9126699' })
+    const o = await makeOrder({ engraving: ['Hold tight'] })
+    const p = await previewJson(o.id)
+    expect(codes(p.issues)).toContain('ENGRAVING_NOT_SUPPORTED')
+    expect(p.canPush).toBe(false)
+  })
+
+  it('refuses more engraving lines than the SKU takes, and warns when an engraving SKU has none', async () => {
+    await setProduct({ apiSku: 'SO-9126706' })
+    const many = await makeOrder({ engraving: ['a', 'b', 'c'] })
+    expect(codes((await previewJson(many.id)).issues)).toContain('ENGRAVING_TOO_MANY')
+    const none = await makeOrder()
+    expect(codes((await previewJson(none.id)).issues)).toContain('ENGRAVING_EMPTY')
+  })
+
+  it('lists what each SKU takes when mapping', async () => {
+    const body = await (await getSkuMap(await req('http://x/api/fulfillment/shineon/sku-map?q=dog%20tag', adminToken))).json()
+    expect(body.supplierSkus.find((s: any) => s.skuName === 'SO-9126706').productName).toContain('khắc 2 dòng · file ≥ 2000×3000 (chuẩn 2400×4300)')
+    expect(body.supplierSkus.find((s: any) => s.skuName === 'SO-9126699').productName).toContain('không khắc')
   })
 })
 
@@ -628,7 +668,7 @@ describe('ShineOn settings', () => {
     const res = await getSkuMap(await req('http://x/api/fulfillment/shineon/sku-map?q=viking', adminToken))
     const body = await res.json()
     expect(res.status).toBe(200)
-    expect(body.total).toBe(2)
+    expect(body.total).toBe(4)
     expect(body.supplierSkus.map((s: any) => s.skuName)).toEqual([SO_SKU])
     expect(body.products).toEqual([expect.objectContaining({ sku: SKU, apiSku: null })])
     expect(creates()).toHaveLength(0)

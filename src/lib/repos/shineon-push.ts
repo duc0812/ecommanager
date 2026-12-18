@@ -11,8 +11,8 @@ import {
   isActive, isUniqueViolation, latestPush, loadOrderForPush, reservePush, toPushViews, upsertLineTracking, viewOf, type PushRow,
 } from '@/lib/repos/supplier-push-core'
 import {
-  SHINEON_HOLD_LABEL, ShineonError, cancelOrder, createOrder, findOrderByExternalId, findSku, getOrder, isCancelled, isCancelledLabel, isOnHold,
-  isShineonSupplier, listSkus, mayCarryTracking, readyOrder, remoteStatusOf, shippingMethodOf, trackingByLine, whoami,
+  SHINEON_HOLD_LABEL, ShineonError, cancelOrder, createOrder, engravingLinesOf, findOrderByExternalId, findSku, getOrder, isCancelled, isCancelledLabel, isOnHold,
+  isShineonSupplier, listSkus, mayCarryTracking, readyOrder, remoteStatusOf, shippingMethodOf, skuSpecOf, trackingByLine, whoami,
   type ShineonLineItem, type ShineonOrder, type ShineonOrderPayload, type ShineonSku,
 } from '@/lib/shineon'
 import { getShineonSettings, hasShineonKey } from '@/lib/shineon-settings'
@@ -158,13 +158,31 @@ export async function buildShineonPush(orderId: string): Promise<BuiltShineonPus
     const found = await collectLineFiles(l, order.artworks, { refId, approved, baseUrl, supplierName: NAME, singlePrint: true }, lineReport)
     const printUrl = found.prints.find(p => !!p.publicUrl)?.publicUrl ?? null
     if (artOnSku && printUrl) warning('ART_ON_SKU', `${refId}: SKU ShineOn đã có sẵn hình nhưng dòng có file in — vẫn gửi file in (print_url) kèm đơn`, refId)
+    const art = hit?.artwork ?? null
+    const printFile = found.files.find(f => !!f.publicUrl && !!f.widthPx && !!f.heightPx) ?? null
+    if (art?.minWidth && art?.minHeight && printFile && (printFile.widthPx! < art.minWidth || printFile.heightPx! < art.minHeight)) {
+      warning('SO_ARTWORK_SMALL', `${refId}: file in ${printFile.widthPx}×${printFile.heightPx}px nhỏ hơn mức ShineOn nhận cho SKU ${soSku} (tối thiểu ${art.minWidth}×${art.minHeight}${art.width && art.height ? `, chuẩn ${art.width}×${art.height}` : ''})`, refId)
+    }
+
+    // The shopper's engraving goes as text; ShineOn engraves it (the back of a dog tag), so it is never part of the print file.
+    const engraving = engravingLinesOf(l.customAttributesJson)
+    const allowed = hit?.engravings ?? null
+    if (allowed === 0 && engraving.length > 0) {
+      error('ENGRAVING_NOT_SUPPORTED', `${refId}: khách nhập chữ khắc nhưng SKU ShineOn ${soSku} không khắc — ghép SKU có khắc`, refId)
+    } else if (allowed !== null && engraving.length > allowed) {
+      error('ENGRAVING_TOO_MANY', `${refId}: khách nhập ${engraving.length} dòng khắc, SKU ShineOn ${soSku} chỉ khắc ${allowed} dòng`, refId)
+    } else if (allowed !== null && allowed > 0 && engraving.length === 0) {
+      warning('ENGRAVING_EMPTY', `${refId}: SKU ShineOn ${soSku} khắc ${allowed} dòng nhưng dòng không có chữ khắc — mặt sau để trống`, refId)
+    }
+    if (engraving.length > 0 && allowed !== 0) warning('ENGRAVING_TEXT', `${refId}: ShineOn khắc ${engraving.map(e => `"${e.value}"`).join(' / ')} — kiểm tra đúng chữ khách nhập`, refId)
+    const properties: Record<string, string> = { ...(printUrl ? { print_url: printUrl } : {}), ...Object.fromEntries(engraving.map(e => [e.key, e.value])) }
     if (l.qty <= 0) error('BAD_QUANTITY', `${refId}: số lượng phải lớn hơn 0`, refId)
     const note = l.designNote?.trim() || null
     if (note) warning('DESIGN_NOTE', `${refId}: có ghi chú sản xuất — ghi chú nội bộ không gửi sang ShineOn, báo xưởng riêng nếu cần`, refId)
 
     lineItems.push({
       store_line_item_id: storeLineItemIdOf(refId, orderNo, externalOrderId), sku: soSku ?? '', quantity: l.qty,
-      ...(printUrl ? { properties: { print_url: printUrl } } : {}),
+      ...(Object.keys(properties).length > 0 ? { properties } : {}),
     })
     goods = goods === null || !hit || hit.baseCost === null ? null : goods + hit.baseCost * l.qty
 
@@ -530,7 +548,7 @@ export async function checkShineonConnection(): Promise<ShineonConnectionCheck> 
     try {
       const hit = await findSku(apiKey, shineonSku, allSkus)
       out.push(hit
-        ? { shineonSku, title: [hit.productTitle ?? hit.title, hit.variantTitle].filter(Boolean).join(' · ') || null, baseCost: hit.baseCost, error: null }
+        ? { shineonSku, title: [hit.productTitle ?? hit.title, hit.variantTitle, skuSpecOf(hit)].filter(Boolean).join(' · ') || null, baseCost: hit.baseCost, error: null }
         : { shineonSku, title: null, baseCost: null, error: 'ShineOn không có SKU này trong tài khoản' })
     } catch (e: any) {
       out.push({ shineonSku, title: null, baseCost: null, error: e?.message ?? String(e) })
@@ -552,7 +570,7 @@ export async function shineonSkuCandidates(q?: string | null) {
   const hits = (needle ? all.filter(s => [s.sku, s.title, s.productTitle, s.variantTitle].some(v => v?.toLowerCase().includes(needle))) : all).slice(0, MAX_CANDIDATES)
   const supplierSkus = hits.map(s => ({
     skuName: s.sku, skuCode: null,
-    productName: [s.productTitle ?? s.title, s.variantTitle, s.baseCost !== null ? `$${s.baseCost.toFixed(2)}` : null].filter(Boolean).join(' · ') || null,
+    productName: [s.productTitle ?? s.title, s.variantTitle, skuSpecOf(s), s.baseCost !== null ? `$${s.baseCost.toFixed(2)}` : null].filter(Boolean).join(' · ') || null,
   }))
   return { queries: needle ? [q!.trim()] : [], total: all.length, supplierSkus, products: await productsWithSuggestions(supplier.id, supplierSkus) }
 }

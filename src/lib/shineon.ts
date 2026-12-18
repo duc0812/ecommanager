@@ -31,7 +31,8 @@ export type ShineonAddress = {
   name: string; address1: string; address2?: string; city: string; province_code?: string
   zip: string; country_code: string; phone?: string
 }
-export type ShineonLineItem = { store_line_item_id: string; sku: string; quantity: number; properties?: { print_url: string } }
+/** `properties` carries `print_url` and the engraving text as ShineOn names it ("Engraving Line 1", "Engraving Line 2"…). */
+export type ShineonLineItem = { store_line_item_id: string; sku: string; quantity: number; properties?: Record<string, string> }
 export type ShineonOrderPayload = {
   order: {
     source_id: string; store_order_id: string; shipment_notification_url: string; shipping_method?: string
@@ -48,7 +49,13 @@ export type ShineonOrder = {
   total: number | null; shipping: number | null; test: boolean; cancelledAt: string | null; createdAt: string | null
   lines: ShineonLine[]; fulfillments: ShineonTracking[]
 }
-export type ShineonSku = { sku: string; title: string | null; productTitle: string | null; variantTitle: string | null; baseCost: number | null }
+export type ShineonArtwork = { minWidth: number | null; minHeight: number | null; width: number | null; height: number | null; maskUrl: string | null }
+export type ShineonSku = {
+  sku: string; title: string | null; productTitle: string | null; variantTitle: string | null; baseCost: number | null; productId: string | null
+  /** How many engraving lines the SKU takes; 0 = none, null = ShineOn did not say. */
+  engravings: number | null
+  artwork: ShineonArtwork | null
+}
 
 const STATUS_LABELS: Record<string, string> = {
   on_hold: 'Tạm giữ', awaiting_payment: 'Chờ thanh toán', in_production: 'Đang sản xuất', shipped: 'Đã gửi hàng', cancelled: 'Đã huỷ',
@@ -101,10 +108,44 @@ export function orderOf(o: any): ShineonOrder | null {
   }
 }
 
+function artworkOf(a: any): ShineonArtwork | null {
+  if (!a || typeof a !== 'object') return null
+  const art = { minWidth: num(a.upload_min_width), minHeight: num(a.upload_min_height), width: num(a.optimized_width), height: num(a.optimized_height), maskUrl: str(a.mask_src_url) }
+  return Object.values(art).some(v => v !== null) ? art : null
+}
+
 export function skuOf(s: any): ShineonSku | null {
   const sku = str(s?.sku)
   if (!sku) return null
-  return { sku, title: str(s?.title), productTitle: str(s?.product_title), variantTitle: str(s?.variant_title), baseCost: num(s?.base_cost) }
+  return {
+    sku, title: str(s?.title), productTitle: str(s?.product_title), variantTitle: str(s?.variant_title), baseCost: num(s?.base_cost), productId: str(s?.product_id),
+    engravings: num(s?.properties?.engravings), artwork: artworkOf(s?.artwork),
+  }
+}
+
+/** "khắc 2 dòng · file ≥ 1000×1800 (chuẩn 1400×2500)": what a SKU takes, for the SKU list and the connection check. */
+export function skuSpecOf(s: Pick<ShineonSku, 'engravings' | 'artwork'>): string | null {
+  const a = s.artwork
+  const min = a?.minWidth && a?.minHeight ? `file ≥ ${a.minWidth}×${a.minHeight}` : null
+  const best = a?.width && a?.height ? `chuẩn ${a.width}×${a.height}` : null
+  const file = min && best ? `${min} (${best})` : min ?? best
+  const engrave = s.engravings === null ? null : s.engravings > 0 ? `khắc ${s.engravings} dòng` : 'không khắc'
+  return [engrave, file].filter(Boolean).join(' · ') || null
+}
+
+const ENGRAVING_KEY = /^\s*engraving\s*line\s*(\d+)\s*$/i
+
+/** The engraving text the shopper typed, from the line's Shopify attributes, as ShineOn's "Engraving Line N" in order. Empty lines are left out. */
+export function engravingLinesOf(customAttributesJson: string | null | undefined): Array<{ key: string; value: string }> {
+  let attrs: unknown
+  try { attrs = customAttributesJson ? JSON.parse(customAttributesJson) : [] } catch { return [] }
+  const out: Array<{ n: number; value: string }> = []
+  for (const a of list(attrs)) {
+    const m = typeof a?.key === 'string' ? a.key.match(ENGRAVING_KEY) : null
+    const value = typeof a?.value === 'string' ? a.value.trim() : ''
+    if (m && value) out.push({ n: Number(m[1]), value })
+  }
+  return out.sort((a, b) => a.n - b.n).map(e => ({ key: `Engraving Line ${e.n}`, value: e.value }))
 }
 
 async function exchange(url: string, init: RequestInit, timeoutMs: number): Promise<{ status: number; text: string; json: any; headers: Headers | null }> {
