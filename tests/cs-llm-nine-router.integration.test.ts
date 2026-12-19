@@ -28,11 +28,15 @@ function router(nineRouterUp: boolean) {
 describe('cs 9router settings', () => {
   it('is off by default and keeps its model and masked key', async () => {
     expect(DEFAULT_CS_SETTINGS.nineRouterEnabled).toBe(false)
+    expect(DEFAULT_CS_SETTINGS.directApiEnabled).toBe(true)
     await saveCsSettings({ nineRouterEnabled: true, nineRouterModel: '  cx/gpt-6-astra[1m] ' })
     await saveCsSecrets({ nineRouterApiKey: 'nr-0123456789abcdef' })
     const s = await getCsSettings()
     expect(s.nineRouterEnabled).toBe(true)
     expect(s.nineRouterModel).toBe('cx/gpt-6-astra[1m]')
+    expect(s.directApiEnabled).toBe(true)
+    await saveCsSettings({ directApiEnabled: false })
+    expect((await getCsSettings()).directApiEnabled).toBe(false)
     const view = toCsSettingsView(s, await getCsSecrets())
     expect(view.hasNineRouterApiKey).toBe(true)
     expect(JSON.stringify(view)).not.toContain('nr-0123456789abcdef')
@@ -67,6 +71,19 @@ describe('buildCsLlm', () => {
     expect(nineRouterFallbackUntil()).not.toBeNull()
     await buildCsLlm(settings, secrets, { fetch: r.fetchImpl })!.analyze({ system: 's', user: 'u', model: 'gpt-6.1-sol' })
     expect(r.urls.slice(2)).toEqual(['https://api.kie.ai/openai/v1/responses'])
+  })
+
+  it('never calls the direct provider while the direct API is off, even when 9router fails', async () => {
+    const r = router(false)
+    const settings = { ...DEFAULT_CS_SETTINGS, llmProvider: 'kie' as const, model: 'gpt-6.1-sol', nineRouterEnabled: true, directApiEnabled: false }
+    await expect(buildCsLlm(settings, secrets, { fetch: r.fetchImpl })!.analyze({ system: 's', user: 'u', model: 'gpt-6.1-sol' })).rejects.toThrow(/usage limit/)
+    expect(nineRouterFallbackUntil()).toBeNull()
+    await expect(buildCsLlm(settings, secrets, { fetch: r.fetchImpl })!.analyze({ system: 's', user: 'u', model: 'gpt-6.1-sol' })).rejects.toThrow(/usage limit/)
+    expect(r.urls).toEqual(['http://127.0.0.1:20128/v1/responses', 'http://127.0.0.1:20128/v1/responses'])
+  })
+
+  it('has no model at all while both the direct API and 9router are off', () => {
+    expect(buildCsLlm({ ...DEFAULT_CS_SETTINGS, llmProvider: 'kie', directApiEnabled: false }, secrets)).toBeNull()
   })
 
   it('runs on 9router alone when the direct provider has no key', async () => {

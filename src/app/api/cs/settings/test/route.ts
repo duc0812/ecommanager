@@ -24,9 +24,11 @@ export async function POST(req: NextRequest) {
     }
   }
   const llmKey = pickLlmKey(settings.llmProvider, secrets)
-  const llm = llmKey
-    ? await pingFor(settings.llmProvider, settings.model, llmKey)
-    : { ok: false, error: `Chưa có API key cho ${settings.llmProvider === 'kie' ? 'Kie' : 'Anthropic'} (bỏ qua)` }
+  const llm = !settings.directApiEnabled
+    ? { ok: false, error: 'API trực tiếp đang tắt (bỏ qua)' }
+    : llmKey
+      ? await pingFor(settings.llmProvider, settings.model, llmKey)
+      : { ok: false, error: `Chưa có API key cho ${settings.llmProvider === 'kie' ? 'Kie' : 'Anthropic'} (bỏ qua)` }
   const nineRouter = settings.nineRouterEnabled
     ? await pingNineRouter({ baseUrl: nineRouterUrl(), apiKey: secrets.nineRouterApiKey, model: settings.nineRouterModel })
     : null

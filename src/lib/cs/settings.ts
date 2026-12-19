@@ -37,6 +37,7 @@ export type CsSettings = {
   judgemeShopDomain: string
   nineRouterEnabled: boolean
   nineRouterModel: string
+  directApiEnabled: boolean
 }
 
 export const AFTER_HOURS_DEFAULT_CATEGORIES = ['ORDER_STATUS', 'ADDRESS_CHANGE', 'CANCEL_ORDER', 'DAMAGED_OR_DEFECTIVE', 'WRONG_ITEM', 'MISSING_ITEM', 'DELIVERED_NOT_RECEIVED', 'REFUND_REQUEST', 'PRODUCT_QUESTION', 'PERSONALIZATION_ISSUE']
@@ -73,6 +74,7 @@ export const DEFAULT_CS_SETTINGS: CsSettings = {
   judgemeShopDomain: 'caramiaus-store.myshopify.com',
   nineRouterEnabled: false,
   nineRouterModel: 'cx/gpt-6.1-sol',
+  directApiEnabled: true,
 }
 
 export type CsSecrets = { freshdeskApiKey: string | null; anthropicApiKey: string | null; kieApiKey: string | null; judgemeApiToken: string | null; nineRouterApiKey: string | null }
@@ -133,6 +135,7 @@ function normalize(parsed: any): CsSettings {
     judgemeShopDomain: typeof parsed.judgemeShopDomain === 'string' && /^[a-z0-9-]+.myshopify.com$/i.test(parsed.judgemeShopDomain.trim()) ? parsed.judgemeShopDomain.trim().toLowerCase() : d.judgemeShopDomain,
     nineRouterEnabled: bool(parsed.nineRouterEnabled, d.nineRouterEnabled),
     nineRouterModel: typeof parsed.nineRouterModel === 'string' && parsed.nineRouterModel.trim() ? parsed.nineRouterModel.trim() : d.nineRouterModel,
+    directApiEnabled: bool(parsed.directApiEnabled, d.directApiEnabled),
     shopAppVerifyFrom: typeof parsed.shopAppVerifyFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.shopAppVerifyFrom) && !Number.isNaN(Date.parse(parsed.shopAppVerifyFrom)) ? parsed.shopAppVerifyFrom : null,
   }
 }

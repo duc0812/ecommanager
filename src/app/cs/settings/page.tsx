@@ -14,7 +14,7 @@ type View = {
   notifyLevels: string[]; productionDays: number; shippingDays: number; syncUpdatedSince: string | null
   reviewEnabled: boolean; weeklyReport: boolean; reviewModel: string | null; llmDailyCallCap: number
   afterHoursAutoReply: boolean; afterHoursCategories: string[]; businessHoursStart: number; businessHoursEnd: number; weekendIsAfterHours: boolean; workSaturdayAnchor: string | null; autoVerifyShopApp: boolean; shopAppVerifyFrom: string | null; reviewOutreachEnabled: boolean; judgemeShopDomain: string
-  nineRouterEnabled: boolean; nineRouterModel: string; hasNineRouterApiKey: boolean; nineRouterApiKeyMasked?: string | null
+  nineRouterEnabled: boolean; nineRouterModel: string; hasNineRouterApiKey: boolean; nineRouterApiKeyMasked?: string | null; directApiEnabled: boolean
   hasFreshdeskApiKey: boolean; freshdeskApiKeyMasked?: string | null; hasAnthropicApiKey: boolean; anthropicApiKeyMasked?: string | null; hasKieApiKey: boolean; kieApiKeyMasked?: string | null; hasJudgemeApiToken: boolean; judgemeApiTokenMasked?: string | null
 }
 type NineRouterInfo = { url: string; lastOkAt: string | null; lastErrorAt: string | null; lastError: string | null; fallbackUntil: string | null } | null
@@ -147,6 +147,14 @@ export default function CsSettingsPage() {
             </>)}
 
             {card('Model phân tích', <>
+              {check('Gọi API trực tiếp (Kie / Anthropic ở khung này)', 'directApiEnabled')}
+              {!form.directApiEnabled && (
+                <p className="rounded-lg bg-error-container px-md py-sm text-label-sm text-on-error-container">
+                  {form.nineRouterEnabled
+                    ? 'API trực tiếp đang tắt: CS chỉ gọi model qua 9router. 9router lỗi thì ticket chờ vòng sau, không gọi Kie / Anthropic.'
+                    : 'API trực tiếp và 9router đều đang tắt: CS chỉ đồng bộ ticket, không phân tích, không tự trả lời.'}
+                </p>
+              )}
               <div className="flex gap-lg text-body-sm">
                 <label className="flex items-center gap-sm"><input type="radio" name="llmProvider" checked={form.llmProvider === 'kie'} onChange={() => setForm({ ...form, llmProvider: 'kie' })} /> Kie.ai (api.kie.ai/claude)</label>
                 <label className="flex items-center gap-sm"><input type="radio" name="llmProvider" checked={form.llmProvider === 'anthropic'} onChange={() => setForm({ ...form, llmProvider: 'anthropic' })} /> Anthropic trực tiếp</label>
@@ -164,7 +172,7 @@ export default function CsSettingsPage() {
             </>)}
 
             {card('9router (máy văn phòng)', <>
-              {check('Gọi model qua 9router trước; 9router lỗi thì tự dùng model ở khung "Model phân tích"', 'nineRouterEnabled')}
+              {check('Gọi model qua 9router trước; 9router lỗi thì tự dùng model ở khung "Model phân tích" (khi API trực tiếp đang bật)', 'nineRouterEnabled')}
               {input('Model trên 9router (vd. cx/gpt-6.1-sol) — dùng cho cả phân tích, điều tra, chấm trả lời', 'nineRouterModel')}
               <label className="block">
                 <span className="text-label-sm text-on-surface-variant">Key 9router (để trống nếu 9router không bật key) · {secretStatusLabel(view.hasNineRouterApiKey, view.nineRouterApiKeyMasked)}</span>

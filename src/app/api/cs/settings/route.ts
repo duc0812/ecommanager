@@ -17,7 +17,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ settings: view, lastRun: lastRun ? JSON.parse(lastRun.value) : null, nineRouter })
 }
 
-const PATCH_KEYS: (keyof CsSettings)[] = ['freshdeskDomain', 'llmProvider', 'model', 'pollEnabled', 'killSwitch', 'autoReplyEnabled', 'autoReplyCategories', 'autoReplyDailyCap', 'notifyLevels', 'productionDays', 'shippingDays', 'reviewEnabled', 'weeklyReport', 'reviewModel', 'llmDailyCallCap', 'afterHoursAutoReply', 'afterHoursCategories', 'businessHoursStart', 'businessHoursEnd', 'weekendIsAfterHours', 'workSaturdayAnchor', 'outboundEmailConfigId', 'autoVerifyShopApp', 'shopAppVerifyFrom', 'reviewOutreachEnabled', 'judgemeShopDomain', 'nineRouterEnabled', 'nineRouterModel']
+const PATCH_KEYS: (keyof CsSettings)[] = ['freshdeskDomain', 'llmProvider', 'model', 'pollEnabled', 'killSwitch', 'autoReplyEnabled', 'autoReplyCategories', 'autoReplyDailyCap', 'notifyLevels', 'productionDays', 'shippingDays', 'reviewEnabled', 'weeklyReport', 'reviewModel', 'llmDailyCallCap', 'afterHoursAutoReply', 'afterHoursCategories', 'businessHoursStart', 'businessHoursEnd', 'weekendIsAfterHours', 'workSaturdayAnchor', 'outboundEmailConfigId', 'autoVerifyShopApp', 'shopAppVerifyFrom', 'reviewOutreachEnabled', 'judgemeShopDomain', 'nineRouterEnabled', 'nineRouterModel', 'directApiEnabled']
 
 export async function POST(req: NextRequest) {
   const auth = await requireSuperadmin(req)

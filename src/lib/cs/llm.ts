@@ -28,9 +28,9 @@ function describe(err: unknown): string {
   return (e?.message ?? String(err)).slice(0, 300)
 }
 
-/** Direct provider from Cài đặt CS; with 9router on, 9router answers first and the direct provider takes over when it fails. */
+/** Direct provider from Cài đặt CS; with 9router on, 9router answers first and the direct provider takes over when it fails. With the direct API off, the direct provider is never called. */
 export function buildCsLlm(settings: CsSettings, secrets: CsSecrets, extra: { fetch?: typeof fetch } = {}): Llm | null {
-  const key = pickLlmKey(settings.llmProvider, secrets)
+  const key = settings.directApiEnabled ? pickLlmKey(settings.llmProvider, secrets) : null
   const direct = key ? llmFor(settings.llmProvider, settings.model, key, extra) : null
   if (!settings.nineRouterEnabled) return direct
   const primary = nineRouterLlm({ baseUrl: nineRouterUrl(), apiKey: secrets.nineRouterApiKey, model: settings.nineRouterModel, fetch: extra.fetch })
