@@ -35,6 +35,8 @@ export type CsSettings = {
   shopAppVerifyFrom: string | null
   reviewOutreachEnabled: boolean
   judgemeShopDomain: string
+  nineRouterEnabled: boolean
+  nineRouterModel: string
 }
 
 export const AFTER_HOURS_DEFAULT_CATEGORIES = ['ORDER_STATUS', 'ADDRESS_CHANGE', 'CANCEL_ORDER', 'DAMAGED_OR_DEFECTIVE', 'WRONG_ITEM', 'MISSING_ITEM', 'DELIVERED_NOT_RECEIVED', 'REFUND_REQUEST', 'PRODUCT_QUESTION', 'PERSONALIZATION_ISSUE']
@@ -69,9 +71,11 @@ export const DEFAULT_CS_SETTINGS: CsSettings = {
   shopAppVerifyFrom: null,
   reviewOutreachEnabled: false,
   judgemeShopDomain: 'caramiaus-store.myshopify.com',
+  nineRouterEnabled: false,
+  nineRouterModel: 'cx/gpt-6.1-sol',
 }
 
-export type CsSecrets = { freshdeskApiKey: string | null; anthropicApiKey: string | null; kieApiKey: string | null; judgemeApiToken: string | null }
+export type CsSecrets = { freshdeskApiKey: string | null; anthropicApiKey: string | null; kieApiKey: string | null; judgemeApiToken: string | null; nineRouterApiKey: string | null }
 
 export type CsSettingsView = CsSettings & {
   hasFreshdeskApiKey: boolean
@@ -82,10 +86,12 @@ export type CsSettingsView = CsSettings & {
   kieApiKeyMasked: string | null
   hasJudgemeApiToken: boolean
   judgemeApiTokenMasked: string | null
+  hasNineRouterApiKey: boolean
+  nineRouterApiKeyMasked: string | null
 }
 
 const KEY = 'cs.settings'
-const SECRET_KEYS = { freshdeskApiKey: 'cs.freshdeskApiKey', anthropicApiKey: 'cs.anthropicApiKey', kieApiKey: 'cs.kieApiKey', judgemeApiToken: 'cs.judgemeApiToken' } as const
+const SECRET_KEYS = { freshdeskApiKey: 'cs.freshdeskApiKey', anthropicApiKey: 'cs.anthropicApiKey', kieApiKey: 'cs.kieApiKey', judgemeApiToken: 'cs.judgemeApiToken', nineRouterApiKey: 'cs.nineRouterApiKey' } as const
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
 const hour = (v: unknown, d: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 23 ? v : d)
@@ -125,6 +131,8 @@ function normalize(parsed: any): CsSettings {
     autoVerifyShopApp: bool(parsed.autoVerifyShopApp, d.autoVerifyShopApp),
     reviewOutreachEnabled: bool(parsed.reviewOutreachEnabled, d.reviewOutreachEnabled),
     judgemeShopDomain: typeof parsed.judgemeShopDomain === 'string' && /^[a-z0-9-]+.myshopify.com$/i.test(parsed.judgemeShopDomain.trim()) ? parsed.judgemeShopDomain.trim().toLowerCase() : d.judgemeShopDomain,
+    nineRouterEnabled: bool(parsed.nineRouterEnabled, d.nineRouterEnabled),
+    nineRouterModel: typeof parsed.nineRouterModel === 'string' && parsed.nineRouterModel.trim() ? parsed.nineRouterModel.trim() : d.nineRouterModel,
     shopAppVerifyFrom: typeof parsed.shopAppVerifyFrom === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.shopAppVerifyFrom) && !Number.isNaN(Date.parse(parsed.shopAppVerifyFrom)) ? parsed.shopAppVerifyFrom : null,
   }
 }
@@ -150,14 +158,16 @@ export async function getCsSecrets(): Promise<CsSecrets> {
     anthropicApiKey: pick(SECRET_KEYS.anthropicApiKey, process.env.ANTHROPIC_API_KEY),
     kieApiKey: pick(SECRET_KEYS.kieApiKey, process.env.KIE_API_KEY),
     judgemeApiToken: pick(SECRET_KEYS.judgemeApiToken, process.env.JUDGEME_API_TOKEN),
+    nineRouterApiKey: pick(SECRET_KEYS.nineRouterApiKey, process.env.NINEROUTER_KEY),
   }
 }
 
-export async function saveCsSecrets(p: { freshdeskApiKey?: string; anthropicApiKey?: string; kieApiKey?: string; judgemeApiToken?: string }) {
+export async function saveCsSecrets(p: { freshdeskApiKey?: string; anthropicApiKey?: string; kieApiKey?: string; judgemeApiToken?: string; nineRouterApiKey?: string }) {
   if (p.freshdeskApiKey?.trim()) await saveSetting(SECRET_KEYS.freshdeskApiKey, p.freshdeskApiKey.trim())
   if (p.anthropicApiKey?.trim()) await saveSetting(SECRET_KEYS.anthropicApiKey, p.anthropicApiKey.trim())
   if (p.kieApiKey?.trim()) await saveSetting(SECRET_KEYS.kieApiKey, p.kieApiKey.trim())
   if (p.judgemeApiToken?.trim()) await saveSetting(SECRET_KEYS.judgemeApiToken, p.judgemeApiToken.trim())
+  if (p.nineRouterApiKey?.trim()) await saveSetting(SECRET_KEYS.nineRouterApiKey, p.nineRouterApiKey.trim())
 }
 
 export function toCsSettingsView(s: CsSettings, secrets: CsSecrets): CsSettingsView {
@@ -171,5 +181,7 @@ export function toCsSettingsView(s: CsSettings, secrets: CsSecrets): CsSettingsV
     kieApiKeyMasked: maskApiKey(secrets.kieApiKey),
     hasJudgemeApiToken: !!secrets.judgemeApiToken,
     judgemeApiTokenMasked: maskApiKey(secrets.judgemeApiToken),
+    hasNineRouterApiKey: !!secrets.nineRouterApiKey,
+    nineRouterApiKeyMasked: maskApiKey(secrets.nineRouterApiKey),
   }
 }

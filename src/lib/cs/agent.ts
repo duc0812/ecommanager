@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/db'
 import type { CsAgentRun } from '@/generated/prisma/client'
 import { FreshdeskBudgetExceeded, FreshdeskClient } from '@/lib/cs/freshdesk'
-import { llmFor, pickLlmKey, type Llm } from '@/lib/llm/anthropic'
+import type { Llm } from '@/lib/llm/anthropic'
+import { buildCsLlm } from '@/lib/cs/llm'
 import { syncTickets } from '@/lib/cs/sync'
 import { analyzeTicket } from '@/lib/cs/analyze'
 import { afterHoursText, analysisHash, autoReply, humanHandoffText, humanRequestedOf, notify, writeBack, type Notifier } from '@/lib/cs/actions'
@@ -33,7 +34,7 @@ export async function defaultDeps(): Promise<CycleDeps | null> {
   if (!secrets.freshdeskApiKey) return null
   return {
     fd: new FreshdeskClient({ domain: settings.freshdeskDomain, apiKey: secrets.freshdeskApiKey }),
-    llm: (() => { const key = pickLlmKey(settings.llmProvider, secrets); return key ? llmFor(settings.llmProvider, settings.model, key) : null })(),
+    llm: buildCsLlm(settings, secrets),
     notifier: text => sendTelegramMessage(text),
     appUrl: process.env.NEXT_PUBLIC_APP_URL ?? '',
   }

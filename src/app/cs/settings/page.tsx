@@ -14,15 +14,18 @@ type View = {
   notifyLevels: string[]; productionDays: number; shippingDays: number; syncUpdatedSince: string | null
   reviewEnabled: boolean; weeklyReport: boolean; reviewModel: string | null; llmDailyCallCap: number
   afterHoursAutoReply: boolean; afterHoursCategories: string[]; businessHoursStart: number; businessHoursEnd: number; weekendIsAfterHours: boolean; workSaturdayAnchor: string | null; autoVerifyShopApp: boolean; shopAppVerifyFrom: string | null; reviewOutreachEnabled: boolean; judgemeShopDomain: string
+  nineRouterEnabled: boolean; nineRouterModel: string; hasNineRouterApiKey: boolean; nineRouterApiKeyMasked?: string | null
   hasFreshdeskApiKey: boolean; freshdeskApiKeyMasked?: string | null; hasAnthropicApiKey: boolean; anthropicApiKeyMasked?: string | null; hasKieApiKey: boolean; kieApiKeyMasked?: string | null; hasJudgemeApiToken: boolean; judgemeApiTokenMasked?: string | null
 }
+type NineRouterInfo = { url: string; lastOkAt: string | null; lastErrorAt: string | null; lastError: string | null; fallbackUntil: string | null } | null
 type LastRun = { ranAt: string; ticketsSeen: number; analysed: number; autoReplied: number; fdRequests: number; error: string | null } | null
 
 export default function CsSettingsPage() {
   const [view, setView] = useState<View | null>(null)
   const [lastRun, setLastRun] = useState<LastRun>(null)
+  const [nineRouter, setNineRouter] = useState<NineRouterInfo>(null)
   const [form, setForm] = useState<Partial<View>>({})
-  const [secrets, setSecrets] = useState({ freshdeskApiKey: '', anthropicApiKey: '', kieApiKey: '', judgemeApiToken: '' })
+  const [secrets, setSecrets] = useState({ freshdeskApiKey: '', anthropicApiKey: '', kieApiKey: '', judgemeApiToken: '', nineRouterApiKey: '' })
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [backfill, setBackfill] = useState<{ last: any; remaining: number; running?: boolean } | null>(null)
@@ -31,6 +34,7 @@ export default function CsSettingsPage() {
     const data = await fetch('/api/cs/settings').then(r => r.json()).catch(() => ({}))
     if (data.settings) { setView(data.settings); setForm(data.settings) }
     setLastRun(data.lastRun ?? null)
+    setNineRouter(data.nineRouter ?? null)
     fetch('/api/cs/review/backfill').then(r => r.json()).then(setBackfill).catch(() => {})
   }, [])
   useEffect(() => { load() }, [load])
@@ -38,12 +42,12 @@ export default function CsSettingsPage() {
   async function save() {
     setBusy('save')
     setMessage(null)
-    const body = { ...form, ...(secrets.freshdeskApiKey ? { freshdeskApiKey: secrets.freshdeskApiKey } : {}), ...(secrets.anthropicApiKey ? { anthropicApiKey: secrets.anthropicApiKey } : {}), ...(secrets.kieApiKey ? { kieApiKey: secrets.kieApiKey } : {}), ...(secrets.judgemeApiToken ? { judgemeApiToken: secrets.judgemeApiToken } : {}) }
+    const body = { ...form, ...(secrets.freshdeskApiKey ? { freshdeskApiKey: secrets.freshdeskApiKey } : {}), ...(secrets.anthropicApiKey ? { anthropicApiKey: secrets.anthropicApiKey } : {}), ...(secrets.kieApiKey ? { kieApiKey: secrets.kieApiKey } : {}), ...(secrets.judgemeApiToken ? { judgemeApiToken: secrets.judgemeApiToken } : {}), ...(secrets.nineRouterApiKey ? { nineRouterApiKey: secrets.nineRouterApiKey } : {}) }
     const res = await fetch('/api/cs/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     const data = await res.json().catch(() => ({}))
     setBusy(null)
     if (!res.ok) { setMessage(data.error ?? 'Lưu thất bại (cần quyền Super Admin)'); return }
-    setSecrets({ freshdeskApiKey: '', anthropicApiKey: '', kieApiKey: '', judgemeApiToken: '' })
+    setSecrets({ freshdeskApiKey: '', anthropicApiKey: '', kieApiKey: '', judgemeApiToken: '', nineRouterApiKey: '' })
     setMessage('Đã lưu.')
     load()
   }
@@ -55,7 +59,7 @@ export default function CsSettingsPage() {
     const data = await res.json().catch(() => ({}))
     setBusy(null)
     if (!res.ok) { setMessage(data.error ?? 'Không test được'); return }
-    setMessage(`Freshdesk: ${data.freshdesk.ok ? `OK (${data.freshdesk.tickets} ticket trong 1h)` : data.freshdesk.error} · Model: ${data.llm.ok ? 'OK' : data.llm.error} · Judge.me: ${data.judgeme?.ok ? 'OK' : data.judgeme?.error ?? '—'}`)
+    setMessage(`Freshdesk: ${data.freshdesk.ok ? `OK (${data.freshdesk.tickets} ticket trong 1h)` : data.freshdesk.error} · Model: ${data.llm.ok ? 'OK' : data.llm.error}${data.nineRouter ? ` · 9router: ${data.nineRouter.ok ? 'OK' : data.nineRouter.error}` : ''} · Judge.me: ${data.judgeme?.ok ? 'OK' : data.judgeme?.error ?? '—'}`)
   }
 
   async function resend() {
@@ -157,6 +161,23 @@ export default function CsSettingsPage() {
                 <input type="password" value={secrets.anthropicApiKey} onChange={e => setSecrets({ ...secrets, anthropicApiKey: e.target.value })} placeholder="sk-ant-…" className="mt-xs w-full rounded-lg border border-outline-variant/40 bg-surface px-md py-sm text-body-sm" />
               </label>
               {input('Model (slug trên Kie: gpt-6.1-sol, gpt-6-luna, claude-opus-5-5…; Anthropic trực tiếp chỉ nhận claude-*)', 'model')}
+            </>)}
+
+            {card('9router (máy văn phòng)', <>
+              {check('Gọi model qua 9router trước; 9router lỗi thì tự dùng model ở khung "Model phân tích"', 'nineRouterEnabled')}
+              {input('Model trên 9router (vd. cx/gpt-6.1-sol) — dùng cho cả phân tích, điều tra, chấm trả lời', 'nineRouterModel')}
+              <label className="block">
+                <span className="text-label-sm text-on-surface-variant">Key 9router (để trống nếu 9router không bật key) · {secretStatusLabel(view.hasNineRouterApiKey, view.nineRouterApiKeyMasked)}</span>
+                <input type="password" value={secrets.nineRouterApiKey} onChange={e => setSecrets({ ...secrets, nineRouterApiKey: e.target.value })} placeholder="Dán key mới để thay" className="mt-xs w-full rounded-lg border border-outline-variant/40 bg-surface px-md py-sm text-body-sm" />
+              </label>
+              {nineRouter && (
+                <div className="space-y-xs text-label-sm text-on-surface-variant">
+                  <p>Địa chỉ: {nineRouter.url} (đường hầm SSH từ máy văn phòng; máy tắt hoặc 9router tắt thì CS dùng model dự phòng)</p>
+                  <p>Trả lời được lần cuối: {nineRouter.lastOkAt ? fmtDate(nineRouter.lastOkAt, true) : 'chưa có'}</p>
+                  {nineRouter.lastError && <p className="text-error">Lỗi gần nhất ({nineRouter.lastErrorAt ? fmtDate(nineRouter.lastErrorAt, true) : '—'}): {nineRouter.lastError}</p>}
+                  {nineRouter.fallbackUntil && <p className="text-error">Đang dùng model dự phòng tới {fmtDate(nineRouter.fallbackUntil, true)}, sau đó thử lại 9router.</p>}
+                </div>
+              )}
             </>)}
 
             {card('Agent', <>

@@ -4,6 +4,7 @@ import { getCsSecrets, getCsSettings } from '@/lib/cs/settings'
 import { FreshdeskClient } from '@/lib/cs/freshdesk'
 import { pickLlmKey, pingFor } from '@/lib/llm/anthropic'
 import { JudgemeClient } from '@/lib/cs/judgeme'
+import { nineRouterUrl, pingNineRouter } from '@/lib/llm/nine-router'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,6 +27,9 @@ export async function POST(req: NextRequest) {
   const llm = llmKey
     ? await pingFor(settings.llmProvider, settings.model, llmKey)
     : { ok: false, error: `Chưa có API key cho ${settings.llmProvider === 'kie' ? 'Kie' : 'Anthropic'} (bỏ qua)` }
+  const nineRouter = settings.nineRouterEnabled
+    ? await pingNineRouter({ baseUrl: nineRouterUrl(), apiKey: secrets.nineRouterApiKey, model: settings.nineRouterModel })
+    : null
   let judgeme: { ok: boolean; error?: string; reviews?: number } = { ok: false, error: 'Chưa có token' }
   if (secrets.judgemeApiToken) {
     try {
@@ -35,5 +39,5 @@ export async function POST(req: NextRequest) {
       judgeme = { ok: false, error: err?.message ?? String(err) }
     }
   }
-  return NextResponse.json({ freshdesk, llm, anthropic: llm, judgeme })
+  return NextResponse.json({ freshdesk, llm, anthropic: llm, nineRouter, judgeme })
 }
