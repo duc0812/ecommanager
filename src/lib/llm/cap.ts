@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db'
+import { LlmOutputError } from '@/lib/llm/types'
 
 export class LlmCapReached extends Error {
   constructor(cap: number) { super(`LLM daily call cap (${cap}) reached`) }
@@ -27,7 +28,20 @@ export async function takeLlmCall(cap: number, now = new Date(), prefix = CS_CAL
   return true
 }
 
+async function releaseLlmCall(now: Date, prefix: string) {
+  const key = keyFor(now, prefix)
+  const current = await llmCallsToday(now, prefix)
+  if (current <= 0) return
+  await prisma.appSetting.update({ where: { key }, data: { value: String(current - 1) } })
+}
+
+/** A call that fails before the model answers (no credits, usage limit, network, provider error) gives its slot back; a paid answer that cannot be used still counts. */
 export async function withCap<T>(cap: number, fn: () => Promise<T>, now = new Date(), prefix = CS_CALLS_PREFIX): Promise<T> {
   if (!(await takeLlmCall(cap, now, prefix))) throw new LlmCapReached(cap)
-  return fn()
+  try {
+    return await fn()
+  } catch (err) {
+    if (!(err instanceof LlmOutputError)) await releaseLlmCall(now, prefix).catch(() => {})
+    throw err
+  }
 }

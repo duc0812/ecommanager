@@ -13,3 +13,6 @@ export type LlmProvider = 'anthropic' | 'kie'
 export const LLM_PROVIDERS: LlmProvider[] = ['anthropic', 'kie']
 
 export class LlmError extends Error {}
+
+/** The model answered, so the call was paid, but its answer cannot be used. */
+export class LlmOutputError extends LlmError {}

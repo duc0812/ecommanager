@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { prisma } from '@/lib/db'
 import { LlmCapReached, llmCallsToday, takeLlmCall, withCap } from '@/lib/llm/cap'
+import { LlmError, LlmOutputError } from '@/lib/llm/types'
 
 const now = new Date('2026-10-24T03:00:00Z')
 
@@ -35,5 +36,24 @@ describe('llm daily cap', () => {
     await withCap(1, async () => { called += 1 }, now)
     await expect(withCap(1, async () => { called += 1 }, now)).rejects.toBeInstanceOf(LlmCapReached)
     expect(called).toBe(1)
+  })
+
+  it('a call that fails before the model answers gives its slot back', async () => {
+    await expect(withCap(2, async () => { throw new LlmError('kie responses error: Credits insufficient') }, now)).rejects.toBeInstanceOf(LlmError)
+    await expect(withCap(2, async () => { throw new TypeError('fetch failed') }, now)).rejects.toBeInstanceOf(TypeError)
+    expect(await llmCallsToday(now)).toBe(0)
+    await withCap(2, async () => {}, now)
+    expect(await llmCallsToday(now)).toBe(1)
+  })
+
+  it('a call whose answer was unusable still counts, since the model was paid', async () => {
+    await expect(withCap(2, async () => { throw new LlmOutputError('returned an unparsable cs_analysis') }, now)).rejects.toBeInstanceOf(LlmOutputError)
+    expect(await llmCallsToday(now)).toBe(1)
+  })
+
+  it('failed calls never let the day go past the cap', async () => {
+    await withCap(1, async () => {}, now)
+    await expect(withCap(1, async () => { throw new LlmError('x') }, now)).rejects.toBeInstanceOf(LlmCapReached)
+    expect(await llmCallsToday(now)).toBe(1)
   })
 })

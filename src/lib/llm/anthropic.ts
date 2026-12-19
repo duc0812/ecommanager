@@ -1,7 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { AnalysisSchema, type Analysis } from '@/lib/cs/analysis-schema'
-import { LlmError, type Llm, type LlmProvider, type StructuredInput } from '@/lib/llm/types'
+import { LlmError, LlmOutputError, type Llm, type LlmProvider, type StructuredInput } from '@/lib/llm/types'
 import { kieResponsesLlm, pingKieResponses } from '@/lib/llm/kie-responses'
 
 export { LlmError, LLM_PROVIDERS } from '@/lib/llm/types'
@@ -46,11 +46,11 @@ export function claudeLlm(provider: LlmProvider, key: string, extra: { fetch?: t
       })
       const envelope = envelopeError(provider, res)
       if (envelope) throw envelope
-      if (res.stop_reason === 'refusal') throw new LlmError(`Claude refused: ${res.stop_details?.explanation ?? 'no explanation'}`)
+      if (res.stop_reason === 'refusal') throw new LlmOutputError(`Claude refused: ${res.stop_details?.explanation ?? 'no explanation'}`)
       const text = res.content.find(b => b.type === 'text')?.text
-      if (!text) throw new LlmError(`Claude returned no text for ${schemaName} (stop_reason ${res.stop_reason})`)
+      if (!text) throw new LlmOutputError(`Claude returned no text for ${schemaName} (stop_reason ${res.stop_reason})`)
       let parsed: T
-      try { parsed = schema.parse(JSON.parse(text)) } catch (err: any) { throw new LlmError(`Claude returned an unparsable ${schemaName}: ${err?.message ?? err}`) }
+      try { parsed = schema.parse(JSON.parse(text)) } catch (err: any) { throw new LlmOutputError(`Claude returned an unparsable ${schemaName}: ${err?.message ?? err}`) }
       return { output: parsed, tokensIn: res.usage.input_tokens, tokensOut: res.usage.output_tokens }
     },
     analyze: input => llm.complete<Analysis>({ ...input, schema: AnalysisSchema, schemaName: 'cs_analysis' }),

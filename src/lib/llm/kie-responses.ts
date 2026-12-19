@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AnalysisSchema, type Analysis } from '@/lib/cs/analysis-schema'
-import { LlmError, type Llm, type StructuredInput } from '@/lib/llm/types'
+import { LlmError, LlmOutputError, type Llm, type StructuredInput } from '@/lib/llm/types'
 
 const KIE_RESPONSES_URL = 'https://api.kie.ai/openai/v1/responses'
 
@@ -8,14 +8,15 @@ type Parsed = { text: string; usage: { input: number; output: number } }
 
 function fromResponseObject(r: any, label: string): Parsed {
   if (r?.status === 'failed' || r?.status === 'incomplete' || r?.error) {
-    throw new LlmError(`${label} ${r?.status ?? 'error'}: ${r?.error?.message ?? r?.incomplete_details?.reason ?? 'unknown error'}`)
+    const Err = r?.status === 'incomplete' ? LlmOutputError : LlmError
+    throw new Err(`${label} ${r?.status ?? 'error'}: ${r?.error?.message ?? r?.incomplete_details?.reason ?? 'unknown error'}`)
   }
   const texts: string[] = []
   for (const item of r?.output ?? []) {
     if (item?.type !== 'message') continue
     for (const c of item.content ?? []) if (c?.type === 'output_text' && typeof c.text === 'string') texts.push(c.text)
   }
-  if (!texts.length) throw new LlmError(`${label} returned no output text (status ${r?.status ?? 'unknown'})`)
+  if (!texts.length) throw new LlmOutputError(`${label} returned no output text (status ${r?.status ?? 'unknown'})`)
   return { text: texts.join(''), usage: { input: Number(r?.usage?.input_tokens ?? 0), output: Number(r?.usage?.output_tokens ?? 0) } }
 }
 
@@ -74,7 +75,7 @@ export function responsesLlm(opts: ResponsesOptions): Llm {
       if (!res.ok && !body.trim().startsWith('{') && !body.trim().startsWith('event:')) throw new LlmError(`${opts.label} HTTP ${res.status}: ${body.slice(0, 200)}`)
       const { text, usage } = parseResponsesBody(body, opts.label)
       let parsed: T
-      try { parsed = schema.parse(JSON.parse(text)) } catch (err: any) { throw new LlmError(`${opts.label} returned an unparsable ${schemaName}: ${err?.message ?? err}`) }
+      try { parsed = schema.parse(JSON.parse(text)) } catch (err: any) { throw new LlmOutputError(`${opts.label} returned an unparsable ${schemaName}: ${err?.message ?? err}`) }
       return { output: parsed, tokensIn: usage.input, tokensOut: usage.output }
     },
     analyze: input => llm.complete<Analysis>({ ...input, schema: AnalysisSchema, schemaName: 'cs_analysis' }),
