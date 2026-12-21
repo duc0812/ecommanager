@@ -28,6 +28,20 @@ function LinkWithCopy({ href, label, strong, taskKey, onCopy }: { href: string; 
  * the fix; a row already told shows the link that was told.
  */
 function SupplierAction({ r, told, onCopy }: { r: SupplierFixRow; told: boolean; onCopy: (link: string) => void }) {
+  if (r.bondre) return (
+    <>
+      <Pill tone={r.bondre.verified ? 'ok' : 'warn'}>{r.bondre.verified ? 'Đã xác nhận trên Bondre' : told ? 'Đã báo thủ công' : 'Chưa xác nhận trên Bondre'}</Pill>
+      <span className="break-words">{r.bondre.po} · {r.bondre.verified ? 'PRINT và mockup đã khớp' : told ? 'Cần xưởng xác nhận thay file' : r.bondre.message}</span>
+      {!told && (r.bondre.printLink
+        ? <>
+          <LinkWithCopy href={r.bondre.printLink} label="File PRINT đã duyệt" taskKey={r.taskKey} onCopy={onCopy} />
+          <button type="button" className="text-secondary hover:underline" onClick={() => onCopy(
+            `Please replace the print file for ${r.orderNumber} (${r.bondre!.po}), line ${r.taskKey}, with this approved file: ${r.bondre!.printLink} Please confirm before printing. Keep the existing order and quantity.`
+          )}>Chép lời nhắn cho xưởng</button>
+        </>
+        : r.readyLink && <LinkWithCopy href={r.readyLink} label="Folder để báo xưởng" taskKey={r.taskKey} onCopy={onCopy} />)}
+    </>
+  )
   if (!r.linkKind) {
     return <span className="text-on-surface-variant break-all">Xưởng đang giữ: {r.supplierLink ?? NO_HELD_LINK}</span>
   }
@@ -47,7 +61,8 @@ function SupplierAction({ r, told, onCopy }: { r: SupplierFixRow; told: boolean;
   )
 }
 
-function Rows({ kind, rows, showStore, busyKey, onOpenTask, onTold, onCopy }: {
+function Rows({ kind, rows, showStore, busyKey, onOpenTask, onTold, onCopy, onBondre, canHandoff }: {
+  onBondre: (row: SupplierFixRow) => void; canHandoff: boolean
   kind: Kind; rows: SupplierFixRow[]; showStore: boolean; busyKey: string | null
   onOpenTask: (key: string) => void; onTold: (key: string) => void; onCopy: (link: string) => void
 }) {
@@ -85,10 +100,15 @@ function Rows({ kind, rows, showStore, busyKey, onOpenTask, onTold, onCopy }: {
               <td className="px-sm py-sm text-label-sm">
                 <div className="flex flex-col items-start gap-xs min-w-0">
                   <SupplierAction r={r} told={kind === 'told'} onCopy={onCopy} />
+                  {kind === 'waiting' && r.bondre && canHandoff && (
+                    <button type="button" className={`${btn} text-secondary`} disabled={!!busyKey} onClick={() => onBondre(r)}>
+                      <Icon name="sync" className="text-[16px]" />{busyKey === r.taskKey ? 'Đang kiểm tra…' : 'Cập nhật Bondre'}
+                    </button>
+                  )}
                   {kind === 'waiting' && (
                     <button type="button" className={btn} disabled={busyKey === r.taskKey || !r.readyLink}
                       title={r.readyLink ? undefined : FIX_NOT_IN_FOLDER_MESSAGE} onClick={() => onTold(r.taskKey)}>
-                      <Icon name="done" className="text-[16px]" />Đã báo xưởng
+                      <Icon name="done" className="text-[16px]" />{r.bondre ? 'Đã báo xưởng thủ công' : 'Đã báo xưởng'}
                     </button>
                   )}
                   {kind === 'told' && <span className="text-on-surface-variant">Đã báo: {r.toldBy ?? '—'}{r.toldAt ? ` · ${fmtDateTime(r.toldAt)}` : ''}</span>}
@@ -106,7 +126,7 @@ function Rows({ kind, rows, showStore, busyKey, onOpenTask, onTold, onCopy }: {
  * "Đã update design / Cần báo xưởng": a design fixed after its line went to the supplier by a link (sheet, CSV) is not sent
  * again, so staff tell the supplier to look again, or send it the new link, and mark it here. Hidden while there is nothing to show.
  */
-export default function SupplierFixSection({ version, showStore, onOpenTask }: { version: number; showStore: boolean; onOpenTask: (key: string) => void }) {
+export default function SupplierFixSection({ version, showStore, onOpenTask, canHandoff }: { version: number; showStore: boolean; onOpenTask: (key: string) => void; canHandoff: boolean }) {
   const [data, setData] = useState<SupplierFixList | null>(null)
   const [reason, setReason] = useState(ALL)
   const [supplier, setSupplier] = useState(ALL)
@@ -140,15 +160,26 @@ export default function SupplierFixSection({ version, showStore, onOpenTask }: {
     void load()
   }
 
+  async function updateBondre(row: SupplierFixRow) {
+    if (!row.bondre || !window.confirm(`Cập nhật PRINT và mockup đã duyệt của ${row.taskKey} trên đơn Bondre ${row.bondre.po}? Đơn và số lượng được giữ nguyên.`)) return
+    setBusyKey(row.taskKey)
+    setInfo('')
+    const r = await postJson<{ notice: string }>(taskUrl(row.taskKey, '/bondre-design'), { confirm: true, version: row.bondre.version })
+    await load()
+    setBusyKey(null)
+    if (r.ok) setInfo(r.data.notice)
+    else setError(r.error)
+  }
+
   async function copyLink(link: string) {
-    setInfo(await copyText(link) ? 'Đã chép link' : 'Không chép được')
+    setInfo(await copyText(link) ? (link.startsWith('Please ') ? 'Đã chép lời nhắn cho xưởng' : 'Đã chép link') : 'Không chép được')
   }
 
   const filtered = reason !== ALL || supplier !== ALL || linkKind !== ALL
   if (!data || (!filtered && data.waitingTotal === 0 && data.told.length === 0 && data.fixing.length === 0)) {
     return error ? <ErrorBanner msg={error} onClose={() => setError('')} /> : null
   }
-  const rowProps = { showStore, busyKey, onOpenTask, onTold: markTold, onCopy: copyLink }
+  const rowProps = { showStore, busyKey, onOpenTask, onTold: markTold, onCopy: copyLink, canHandoff, onBondre: updateBondre }
   return (
     <section aria-label="Đã update design / Cần báo xưởng" className={`${card} flex flex-col`}>
       <div className="flex items-center gap-sm flex-wrap px-md py-sm border-b border-outline-variant/20">
@@ -158,7 +189,7 @@ export default function SupplierFixSection({ version, showStore, onOpenTask }: {
           className={`inline-flex items-center h-5 px-[7px] rounded-full text-[11px] font-semibold ${data.waitingTotal ? 'bg-amber-100 text-amber-900' : 'bg-surface-container text-on-surface-variant'}`}>
           {data.waitingTotal}
         </span>
-        <span className="text-label-sm text-on-surface-variant">Dòng gửi bằng link (sheet, CSV) đã sửa design: báo xưởng xem lại folder nếu link cũ vẫn đúng, gửi link mới nếu không. Tool không ghi lại sheet. Nếu không chắc xưởng đang giữ link nào, cứ gửi lại link trong dòng.</span>
+        <span className="text-label-sm text-on-surface-variant">Với Bondre, cập nhật trực tiếp trên đơn cũ nếu xưởng còn cho sửa. Nếu đơn bị khóa, báo xưởng thay file. Với sheet và CSV, gửi link mới hoặc nhờ xưởng xem lại folder.</span>
         <button type="button" className={`${btn} ml-auto`} onClick={load}><Icon name="refresh" className="text-[16px]" />Tải lại</button>
       </div>
       <div className="px-md py-sm flex flex-col gap-sm">

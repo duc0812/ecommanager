@@ -100,10 +100,11 @@ function errorMessage(json: any, text: string, status: number): string {
   return str(json?.msg) ?? str(json?.message) ?? (text.trim() && !text.trim().startsWith('<') ? text.trim().slice(0, 500) : `Bondre trả về HTTP ${status}`)
 }
 
-type RequestOptions = { body?: string; headers?: Record<string, string>; token?: string | null; timeoutMs?: number }
+type RequestOptions = { body?: string; headers?: Record<string, string>; token?: string | null; timeoutMs?: number; customerCenter?: boolean }
 
-async function request(method: 'GET' | 'POST', path: string, opts: RequestOptions): Promise<any> {
-  const url = assertSafeExternalUrl(`${BONDRE_BASE_URL}${path}`, { allowedHosts: [BONDRE_HOST] })
+async function request(method: 'GET' | 'POST' | 'PUT', path: string, opts: RequestOptions): Promise<any> {
+  const base = opts.customerCenter ? 'https://bondre.vip/api/api' : BONDRE_BASE_URL
+  const url = assertSafeExternalUrl(`${base}${path}`, { allowedHosts: [BONDRE_HOST] })
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -137,7 +138,11 @@ async function request(method: 'GET' | 'POST', path: string, opts: RequestOption
   let json: any = null
   try { json = text ? JSON.parse(text) : null } catch {}
   // HTTP 200 alone is not success: the envelope carries its own code.
-  if (status < 200 || status >= 300 || (json && json.code !== undefined && json.code !== 200)) {
+  if (opts.customerCenter && (status < 200 || status >= 300 || ![200, 0].includes(json?.code))) {
+    // A customer-center error may echo account or artwork data. Never return its body to the task.
+    throw new BondreError(`Bondre từ chối ${method === 'PUT' ? 'sửa đơn' : path === '/customer/login' ? 'đăng nhập' : 'đọc đơn'} (HTTP ${status})`, status)
+  }
+  if (!opts.customerCenter && (status < 200 || status >= 300 || (json && json.code !== undefined && json.code !== 200))) {
     throw new BondreError(errorMessage(json, text, status), status, json ?? text.slice(0, 2000))
   }
   if (json === null) throw new BondreError('Bondre trả về dữ liệu không phải JSON', status, text.slice(0, 2000))
@@ -237,6 +242,52 @@ export async function findOrder(session: BondreSession, merchantOrderCode: strin
       status: str(p?.packageStatus),
     })),
   }
+}
+
+export type BondreEditItem = {
+  detailId: number; skuId: number; quantity: number; design1: string; mockup1: string
+  design2: string | null; mockup2: string | null; greetingCard: string | null
+}
+
+type CustomerOrder = {
+  orderId: number; orderCode: string; merchantOrderCode?: string; approvedTime?: string | null; status: string
+  packages: Array<{
+    orderId?: number; merchantOrderCode?: string; shelved?: boolean; packageStatus?: string
+    orderItems?: Array<BondreEditItem & {
+      skuName: string; itemOrigin?: string; productId: number
+      design3?: string; design4?: string; mockup3?: string; mockup4?: string
+    }>
+  }>
+}
+
+// Open API v1.4 can read a formal order by its exact PO code. Only the Customer Center
+// has Edit Order. Its login and token are separate and live for this operation only.
+export async function bondreDesignEditor(session: BondreSession, account: { email: string; password: string }, po: string, reference: string) {
+  const timeoutMs = 8_000
+  const detail = await call(session, 'GET', `/orders/detail?${new URLSearchParams({ orderCode: po })}`, { timeoutMs })
+  const orderId = posInt(detail?.orderId)
+  if (!orderId || detail.orderCode !== po || detail.merchantOrderCode !== reference) {
+    throw new BondreError('Không xác minh được mã đơn gốc bên Bondre', 409)
+  }
+  const ids = new Set<number>([orderId, ...(Array.isArray(detail.memberOrderIds) ? detail.memberOrderIds.filter(posInt) : [])])
+  const login = await request('POST', '/customer/login', { customerCenter: true, timeoutMs, body: JSON.stringify(account) })
+  const token = str(login?.token)
+  if (!token) throw new BondreError('Không đăng nhập được trang đơn hàng Bondre', 401)
+  const opts = { customerCenter: true, timeoutMs, token }
+  async function read(id: number): Promise<CustomerOrder> {
+    if (!ids.has(id)) throw new BondreError('Kiện không thuộc đơn Bondre gốc', 409)
+    const order = await request('GET', `/order/public/detail/${id}`, opts)
+    if (order?.orderId !== id || (id === orderId && order.orderCode !== po) || !Array.isArray(order.packages)
+      || (order.merchantOrderCode && order.merchantOrderCode !== reference)) {
+      throw new BondreError('Chi tiết đơn Bondre không khớp', 409)
+    }
+    return order
+  }
+  async function save(id: number, item: BondreEditItem) {
+    if (!ids.has(id)) throw new BondreError('Kiện không thuộc đơn Bondre gốc', 409)
+    await request('PUT', `/order/public/${id}/edit`, { ...opts, body: JSON.stringify({ packages: [], items: [item] }) })
+  }
+  return { ids: Array.from(ids), read, save }
 }
 
 export async function cancelOrder(session: BondreSession, orderId: number, idempotencyKey: string): Promise<void> {

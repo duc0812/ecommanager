@@ -115,6 +115,7 @@ export const API_ACCESS_RULES: ApiRule[] = [
   { prefix: '/api/design-studio/worker/', access: 'PUBLIC' },
   { prefix: '/api/design-studio/tasks/restore-unsent', access: 'SUPERADMIN' },
   { prefix: '/api/design-studio/tasks/', suffix: '/move-supplier', access: 'SUPERADMIN' },
+  { prefix: '/api/design-studio/tasks/', suffix: '/bondre-design', methods: ['POST'], access: { adminOr: ['fulfillment_export'] } },
   { prefix: '/api/design-studio/supplier-refusal', access: 'SUPERADMIN' },
   { prefix: '/api/design-studio/tasks/', suffix: '/production', access: 'ADMIN' },
   { prefix: '/api/design-studio/handoff/sheet', access: { adminOr: ['fulfillment_export'] } },

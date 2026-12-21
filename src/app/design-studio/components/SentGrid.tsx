@@ -188,7 +188,7 @@ export default function SentGrid({ q, rawQ, onQ, version, showStore, onOpenTask,
           </div>
         )}
       </div>
-      <SupplierFixSection version={version} showStore={showStore} onOpenTask={onOpenTask} />
+      <SupplierFixSection version={version} showStore={showStore} onOpenTask={onOpenTask} canHandoff={!!me?.canHandoff} />
       {info && <span role="status" className="text-label-sm text-on-surface-variant">{info}</span>}
       <ErrorBanner msg={actionError} onClose={() => setActionError('')} />
       <ErrorBanner msg={error} />

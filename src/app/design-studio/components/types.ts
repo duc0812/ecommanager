@@ -130,6 +130,7 @@ export type TaskDetail = {
 
 /** A row of "Đã update design / Cần báo xưởng" (server: SupplierFixRow in lib/design-tasks). */
 export type SupplierFixRow = {
+  bondre?: { po: string; version: string; message: string; verified: boolean; printLink: string | null }
   taskKey: string; orderId: string; orderNumber: string; storeName: string; productTitle: string; taskStatus: TaskStatus
   supplierId: string | null; supplierName: string | null
   reason: string | null; note: string | null

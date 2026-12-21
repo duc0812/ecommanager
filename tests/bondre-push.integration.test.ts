@@ -9,6 +9,9 @@ import { setCsvLocked } from '@/lib/csv-lock'
 import { handoffOrderCsv, handoffStateFor, listHandoffTabs } from '@/lib/supplier-handoff'
 import { pushedShipmentRows } from '@/lib/fulfillment/auto-fulfill'
 import { syncBondreTracking } from '@/lib/repos/bondre-push'
+import { listSupplierFixes, reopenLineForFix, transitionTask, sendBondreFix } from '@/lib/design-tasks'
+import { BONDRE_VERIFIED, LINE_FIX_REASONS } from '@/lib/line-fix'
+import { POST as retryDesign } from '@/app/api/design-studio/tasks/[key]/bondre-design/route'
 import { resyncOrder } from './helpers/resync-order'
 import { BONDRE_KEYS, bondreSession, getBondreSettings } from '@/lib/bondre-settings'
 import { GET as getPreview } from '@/app/api/fulfillment/bondre/orders/[orderId]/preview/route'
@@ -216,6 +219,148 @@ beforeEach(async () => {
 })
 
 afterEach(() => { vi.unstubAllGlobals() })
+
+describe('Bondre formal order artwork correction', () => {
+  async function correction(opts: { locked?: boolean; ambiguous?: boolean; sameOnRead?: boolean; timeout?: boolean; fulfilled?: boolean; legacyCut?: boolean } = {}) {
+    const o = await makeOrder()
+    const p = await (await preview(o.id)).json()
+    expect((await push(o.id, p.payloadHash)).status).toBe(200)
+    const pushRow = await prisma.supplierOrderPush.findUniqueOrThrow({ where: { externalOrderId: o.number } })
+    const task = await prisma.designTask.findFirstOrThrow({ where: { orderId: o.id } })
+    const key = task.taskKey
+    const admin = await prisma.appUser.findUniqueOrThrow({ where: { email: 'admin@bd.test' } })
+    const actor = { id: admin.id, name: admin.name, role: admin.role }
+    const line = await prisma.orderLine.findFirstOrThrow({ where: { orderId: o.id } })
+    if (opts.fulfilled) await prisma.order.update({ where: { id: o.id }, data: { pipelineStatus: 'FULFILLED', fulfillmentStatus: 'FULFILLED' } })
+    await reopenLineForFix(line.id, actor, { reason: LINE_FIX_REASONS[0], note: 'new print' }, { agent: true })
+    for (const kind of ['PRINT', 'MOCKUP']) await prisma.designArtwork.create({ data: {
+      orderId: o.id, shopifyLineId: line.shopifyLineId, kind, printArea: kind === 'PRINT' ? 'Print' : 'Preview', version: 2,
+      fileName: kind + '-new.png', storagePath: 'design/new.png', size: PNG.length, mimeType: 'image/png', widthPx: 1570, heightPx: 650,
+    } })
+    await transitionTask(key, actor, { to: 'REVIEW' })
+    const item = { ...p.payload.packages[0].items[0], productId: 10, skuId: 300, detailId: 71, mockup2: 'https://files.example.com/keep.png', greetingCard: 'keep' }
+    if (opts.legacyCut) {
+      const publicToken = 'a'.repeat(64)
+      await prisma.designArtwork.create({ data: {
+        orderId: o.id, shopifyLineId: line.shopifyLineId, kind: 'PRINT', printArea: 'Cut', version: 1,
+        fileName: 'cut.png', storagePath: 'design/cut.png', size: PNG.length, mimeType: 'image/png', publicToken,
+      } })
+      const original = JSON.parse(pushRow.requestJson)
+      item.design2 = original.packages[0].items[0].design2 = `${APP_URL}/api/public/artwork/${publicToken}/cut.png`
+      await prisma.supplierOrderPush.update({ where: { id: pushRow.id }, data: { requestJson: JSON.stringify(original) } })
+    }
+    const items = [item, { ...item, detailId: 72, design1: opts.ambiguous ? item.design1 : 'https://files.example.com/other.png' }]
+    const remote = { orderId: 40, orderCode: pushRow.supplierOrderCode, merchantOrderCode: o.number, status: opts.locked ? 'In Production' : 'Design Issue',
+      approvedTime: opts.locked ? '2026-12-19' : null, packages: [{ orderId: 40, merchantOrderCode: o.number, orderItems: items }] }
+    calls = []
+    handler = c => {
+      if (c.path === '/api/open/v1/orders/detail' && c.query.get('orderCode') === remote.orderCode) return ok(remote)
+      if (c.path === '/api/api/customer/login') return ok({ token: 'center' })
+      if (c.headers.Authorization !== 'Bearer center') return defaultHandler(c)
+      if (c.path === '/api/api/order/public/detail/40') return ok(remote)
+      if (c.path === '/api/api/order/public/40/edit' && c.method === 'PUT') {
+        if (!opts.sameOnRead) Object.assign(item, JSON.parse(c.body).items[0])
+        if (opts.timeout) return 'network-error'
+        return ok({})
+      }
+      return defaultHandler(c)
+    }
+    const approve = () => transitionTask(key, actor, { to: 'DONE' })
+    const waiting = async () => (await listSupplierFixes()).waiting.find(r => r.taskKey === key)
+    const retry = async (version: string, confirm = true) => retryDesign(await req('http://x/api/design-studio/tasks/' + key + '/bondre-design', adminToken, post({ confirm, version })), { params: { key } })
+    return { o, key, actor, approve, waiting, retry, remote, item, pushRow }
+  }
+
+  it('edits only the exact old item after approval, reads both links back and preserves Shopify fulfillment and the API send', async () => {
+    const { o, key, approve, waiting, pushRow } = await correction({ fulfilled: true })
+    expect((await approve()).notice).toContain(BONDRE_VERIFIED)
+    const writes = calls.filter(c => c.method === 'PUT')
+    expect(writes).toHaveLength(1)
+    expect(JSON.parse(writes[0].body)).toEqual({ packages: [], items: [{
+      detailId: 71, skuId: 300, quantity: 2, design1: expect.stringMatching(/PRINT-new.png$/), mockup1: expect.stringMatching(/MOCKUP-new.png$/),
+      design2: null, mockup2: 'https://files.example.com/keep.png', greetingCard: 'keep',
+    }] })
+    expect(callsTo('/detail/40')).toHaveLength(2)
+    expect(callsTo('/orders', 'POST')).toHaveLength(0)
+    expect(callsTo('/cancel')).toHaveLength(0)
+    expect(await prisma.supplierOrderPush.findMany({ where: { orderId: o.id } })).toEqual([pushRow])
+    expect(await prisma.order.findUnique({ where: { id: o.id } })).toMatchObject({ pipelineStatus: 'FULFILLED' })
+    expect(await waiting()).toBeUndefined()
+    expect((await listSupplierFixes()).told.find(r => r.taskKey === key)?.bondre?.verified).toBe(true)
+  })
+
+  it('leaves locked orders pending, then retries in place only after authorization and fresh confirmation', async () => {
+    const { key, actor, approve, waiting, retry, remote } = await correction({ locked: true, fulfilled: true })
+    expect((await approve()).notice).toContain('In Production')
+    const row = await waiting()
+    const version = row!.bondre!.version
+    expect(row?.bondre?.message).toContain('khóa')
+    expect((await retry(version, false)).status).toBe(400)
+    expect((await retry('stale')).status).toBe(409)
+    await expect(sendBondreFix(key, { ...actor, role: 'DESIGNER', permissions: [] }, version)).rejects.toMatchObject({ status: 403 })
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+    remote.status = 'Hold'
+    remote.approvedTime = null
+    expect((await retry(version)).status).toBe(200)
+    expect((await retry(version)).status).toBe(409)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('does not acknowledge a successful PUT if the old print is still on Bondre', async () => {
+    const { approve, waiting } = await correction({ sameOnRead: true })
+    expect((await approve()).notice).toContain('Chưa xác nhận')
+    expect((await waiting())?.bondre?.verified).toBe(false)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('reconciles a timeout by reading instead of resending', async () => {
+    const { approve } = await correction({ timeout: true })
+    expect((await approve()).notice).toContain(BONDRE_VERIFIED)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1)
+  })
+
+  it('will not guess between identical items', async () => {
+    const { approve } = await correction({ ambiguous: true })
+    expect((await approve()).notice).toContain('duy nhất')
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+  })
+
+  it('retires the original Cut when a legacy neon order now has one sheet, preserving the second mockup and greeting', async () => {
+    const { approve, item } = await correction({ legacyCut: true })
+    expect(item.design2).toContain('cut.png')
+    expect((await approve()).notice).toContain(BONDRE_VERIFIED)
+    expect(item).toMatchObject({ design2: null, mockup2: 'https://files.example.com/keep.png', greetingCard: 'keep' })
+  })
+
+  it('will not write when the customer reference no longer matches the PO', async () => {
+    const { approve, remote, waiting } = await correction()
+    remote.merchantOrderCode = 'OTHER'
+    expect((await approve()).notice).toContain('Chưa xác nhận')
+    expect(await waiting()).toBeDefined()
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+  })
+
+  it('refuses a second edit while the first is waiting for Bondre', async () => {
+    const { approve, retry, waiting, remote } = await correction({ locked: true })
+    await approve()
+    remote.status = 'Created'
+    remote.approvedTime = null
+    const version = (await waiting())!.bondre!.version
+    const serve = handler
+    let entered!: () => void, resume!: () => void
+    const started = new Promise<void>(resolve => { entered = resolve })
+    const gate = new Promise<void>(resolve => { resume = resolve })
+    handler = async c => {
+      if (c.method === 'PUT') { entered(); await gate }
+      return serve(c)
+    }
+    const first = retry(version)
+    await started
+    try { expect((await retry(version)).status).toBe(409) } finally { resume() }
+    expect((await first).status).toBe(200)
+    expect(calls.filter(c => c.method === 'PUT')).toHaveLength(1)
+  })
+})
 
 describe('Bondre preview', () => {
   it('builds an auto-synced order from the mapped SKU and the approved file', async () => {

@@ -3,7 +3,16 @@ export const LINE_FIX_REASONS = ['Xưởng yêu cầu update design', 'Khách y�
 export type LineFixReason = (typeof LINE_FIX_REASONS)[number]
 export const LINE_FIX_NOTE_MIN = 3
 export const LINE_FIX_NOTE_MAX = 500
-export const LINE_FIX_HELP = 'Chỉ mở lại dòng này. Dòng đã ghi sheet: duyệt lại xong không ghi sheet nữa — tool sẽ nói rõ cần báo xưởng xem lại folder cũ hay phải gửi xưởng link mới. Dòng gửi API: duyệt lại xong riêng dòng này quay về Duyệt sản xuất để gửi lại.'
+export const LINE_FIX_HELP = 'Chỉ mở lại dòng này. Với Bondre, khi người có quyền gửi xưởng duyệt bản sửa, tool sẽ thử cập nhật trên đơn cũ và kiểm tra lại file. Nếu xưởng khóa đơn, xem mục Đã chuyển xưởng để báo xưởng. Dòng đã ghi sheet cần báo xưởng xem lại folder hoặc gửi link mới. Các API khác quay về Duyệt sản xuất.'
+
+export const BONDRE_PENDING = 'Chờ cập nhật design trên đơn Bondre gốc'
+export const BONDRE_VERIFIED = 'Đã xác nhận file trên Bondre'
+export const BONDRE_SENDING = 'BONDRE_SENDING'
+export const BONDRE_FAILED = 'BONDRE_FAILED'
+
+export function isBondreCorrection(reason: LineFixReason | null, fulfilled: boolean): boolean {
+  return reason === LINE_FIX_REASONS[0] || (!fulfilled && (reason === LINE_FIX_REASONS[1] || reason === LINE_FIX_REASONS[2]))
+}
 
 export type LineFix = { reason: LineFixReason; note: string }
 

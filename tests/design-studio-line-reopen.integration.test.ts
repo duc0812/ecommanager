@@ -1119,19 +1119,31 @@ describe('re-sending a line pushed by API', () => {
     expect(fresh.preview.lines.map(l => l.lineId)).toEqual([o.line2])
   })
 
-  it('Bondre: refused while the old push is live, then -R2 with the fixed line', async () => {
+  it('Bondre keeps its original export and an actionable correction even when it cannot edit the live order', async () => {
     const o = await sentOrder({ line2Supplier: bondreId })
-    const old = await livePush(o, bondreId)
+    await livePush(o, bondreId)
     await press(o.line2, 'des')
-    expect((await fixAndApprove(o.id, o.sl2, o.key2)).notice).toBeUndefined()
-    expect(await state(o.id)).toEqual({ status: 'READY_TO_PRODUCTION', exported: [o.line1] })
-    expect(await readyLines(o.id)).toEqual([o.line2])
+    expect((await fixAndApprove(o.id, o.sl2, o.key2)).notice).toContain('Bondre')
+    expect(await state(o.id)).toEqual({ status: 'EXPORTED', exported: [o.line1, o.line2] })
+    expect(await readyLines(o.id)).toEqual([])
+    expect((await fixes('lead')).waiting.find(r => r.taskKey === o.key2)?.bondre.verified).toBe(false)
     const live = (await buildBondrePush(o.id, { quote: false }))!
     expect(live.preview.issues.map(i => i.code)).toContain('ACTIVE_PUSH')
-    await closeCancelledPush(old, 'cancelled')
-    const fresh = (await buildBondrePush(o.id, { quote: false }))!
-    expect(fresh.preview.issues.map(i => i.code)).not.toContain('ACTIVE_PUSH')
-    expect(fresh.externalOrderId).toBe(`${o.code}-R2`)
-    expect(fresh.preview.lines.map(l => l.lineId)).toEqual([o.line2])
+  })
+
+  it('Bondre offers a retry for a previously misclassified fulfilled correction but never edits an explicit reship', async () => {
+    for (const reason of [FACTORY_ASKS, RESHIP]) {
+      const o = await sentOrder({ line2Supplier: bondreId, status: 'FULFILLED' })
+      await livePush(o, bondreId)
+      await press(o.line2, 'des', fix(reason))
+      const t = await lineTask(o.id, o.sl2)
+      expect(t!.events.some(e => e.message === RESHIP_NOTE)).toBe(reason === RESHIP)
+      await prisma.designTask.update({ where: { id: t!.id }, data: { status: 'DONE', events: { create: [
+        { type: 'SYSTEM', message: RESHIP_NOTE }, { type: SUPPLIER_RECHECK, message: 'Báo Bondre xem lại folder design — link cũ vẫn đúng' },
+      ] } } })
+      const row = (await fixes('lead')).waiting.find(r => r.taskKey === o.key2)
+      expect(!!row).toBe(true)
+      expect(!!row.bondre).toBe(reason === FACTORY_ASKS)
+    }
   })
 })

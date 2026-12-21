@@ -22,15 +22,17 @@ import type { RenderJobView } from '@/lib/artwork-render-eligibility'
 import { latestRenderJob } from '@/lib/artwork-render-jobs'
 import { canApproveDesign, canEditDesignNote, canHandoffToSupplier, canManageOutsource, isLeaderRole, type FeaturePermission } from '@/lib/roles'
 import { ACTIVE_PUSH_STATUSES, activePushByOrder, carriedShopifyLineIds } from '@/lib/repos/push-export'
+import { isBondreSupplier } from '@/lib/bondre'
 import type { HandoffPush } from '@/lib/handoff-shared'
 import { autoRenderEligibility, hasTeeinblueDesign } from '@/lib/artwork-render-eligibility'
 import { autoFromLocalLibrary } from '@/lib/flat-text-coverage'
 import { DESIGN_LINK_SEPARATOR, isAppFileLink, isOwnDesignLink } from '@/lib/design-links'
 import { MISSING_AREAS_PREFIX, currentFiles, missingPrintAreas, outdatedParts, printFilesReady } from '@/lib/task-files'
-import { exportedSupplierOf, isLineExported, type ExportTrackedLine, type ExportTrackedOrder } from '@/lib/line-export'
+import { exportedSupplierOf, isLineExported, pushShopifyLineIds, type ExportTrackedLine, type ExportTrackedOrder } from '@/lib/line-export'
 import { AGENT_USER_EMAIL } from '@/lib/design-agent/agent-user'
 import { isUniqueViolation, retryOnBusy } from '@/lib/sqlite-busy'
 import {
+  BONDRE_FAILED, BONDRE_PENDING, BONDRE_SENDING, BONDRE_VERIFIED, isBondreCorrection,
   LINE_FIX_EVENT_PREFIX, LINE_FIX_REASONS, FIX_NOT_IN_FOLDER_MESSAGE, heldLinkMessage, lineFixMessage, parseLineFix, readHeldLinkMessage, readLineFixMessage, readSupplierLinkKind,
   supplierLinkMessage, type LineFix, type LineFixReason, type SupplierLinkKind,
 } from '@/lib/line-fix'
@@ -583,7 +585,7 @@ export async function isSentLineOfOpenOrder(lineId: string): Promise<boolean> {
   return !!order && !!line && !isNonProductLine(line) && !isClosedOrder(order) && (isShippedOrder(order) || isLineExported(order, line))
 }
 
-type ReopenContext = { shipped: boolean; fromCancelled?: boolean }
+type ReopenContext = { shipped: boolean; fromCancelled?: boolean; bondreFix?: boolean }
 
 /** The reopen's events: who and why, then the link the line carried, the one its supplier holds (read back by lastFixCycle); then what makes this reopen special. */
 function lineFixEvents(fix: LineFix, actor: Actor, heldLink: string | null, ctx: ReopenContext) {
@@ -591,7 +593,7 @@ function lineFixEvents(fix: LineFix, actor: Actor, heldLink: string | null, ctx:
     { type: 'REJECT', message: lineFixMessage(fix), actorId: actor.id },
     { type: 'SYSTEM', message: heldLinkMessage(heldLink), actorId: null },
     ...(ctx.fromCancelled ? [{ type: 'SYSTEM', message: CANCELLED_REOPEN_NOTE, actorId: null }] : []),
-    ...(ctx.shipped ? [{ type: 'SYSTEM', message: RESHIP_NOTE, actorId: null }] : []),
+    ...(ctx.shipped && !ctx.bondreFix ? [{ type: 'SYSTEM', message: RESHIP_NOTE, actorId: null }] : []),
   ]
 }
 
@@ -656,6 +658,9 @@ async function reopenSentLine(lineId: string, actor: Actor, input: { reason?: un
   if (isClosedOrder(order)) throw new LineFixError('Đơn đã huỷ hoặc hoàn tiền — không mở lại dòng để sửa', 409)
   // A shipped order: the parcel left, so the line is at (or past) its supplier whatever its marks say; this reopen is its ship-lại.
   const ctx: ReopenContext = { shipped: isShippedOrder(order) }
+  if (ctx.shipped && isBondreCorrection(fix.reason, true)) {
+    ctx.bondreFix = !!await bondrePushForLine(line.orderId, line.shopifyLineId, line.exportedToSupplierId ?? line.resolvedSupplierId)
+  }
   if (!ctx.shipped && !isSentLine(order, line)) throw new LineFixError('Dòng chưa gửi xưởng — sửa design ngay trên task, không cần mở lại', 409)
 
   const ofLine = { orderId_shopifyLineId: { orderId: order.id, shopifyLineId: line.shopifyLineId } }
@@ -739,7 +744,25 @@ function supplierLinkKind(held: FixCycle['held'], taskFolder: string | null): Su
   return !!held?.link && !!taskFolder && held.link === taskFolder ? 'SAME_FOLDER' : 'NEW_LINK'
 }
 
-type FixDelivery = { kind: 'API'; supplierName: string; reship?: false } | { kind: 'LINK'; supplierName: string; held: FixCycle['held']; reship?: boolean }
+type FixDelivery = { kind: 'API' | 'BONDRE'; supplierName: string; reship?: false } | { kind: 'LINK'; supplierName: string; held: FixCycle['held']; reship?: boolean }
+
+const BONDRE_PUSH_SELECT = {
+  id: true, supplierId: true, pushedAt: true, supplierOrderCode: true, externalOrderId: true, prevExportJson: true,
+  supplier: { select: { code: true, apiType: true } },
+} as const
+
+type FixPush = { id: string; supplierId: string; pushedAt: Date; supplierOrderCode: string | null; externalOrderId: string; prevExportJson: string | null; supplier: { code: string; apiType: string | null } }
+
+function bondrePushOf(pushes: FixPush[], shopifyLineId: string, supplierId: string | null, reopenedAt?: Date) {
+  const matches = pushes.filter(p => p.supplierId === supplierId && isBondreSupplier(p.supplier)
+    && (!reopenedAt || p.pushedAt <= reopenedAt) && pushShopifyLineIds(p)?.includes(shopifyLineId))
+  return matches.length === 1 ? matches[0] : null
+}
+
+async function bondrePushForLine(orderId: string, shopifyLineId: string, supplierId: string | null, reopenedAt?: Date) {
+  const pushes = await prisma.supplierOrderPush.findMany({ where: { orderId, status: 'CREATED' }, select: BONDRE_PUSH_SELECT })
+  return bondrePushOf(pushes, shopifyLineId, supplierId, reopenedAt)
+}
 
 /**
  * How the approved fix of a line reopened after it went to its supplier reaches that supplier (owner 11/06/2026, #LIT5105).
@@ -753,7 +776,7 @@ async function fixDelivery(taskId: string, lineId: string): Promise<FixDelivery 
   if (!cycle) return null
   const row = await prisma.orderLine.findUnique({
     where: { id: lineId },
-    select: { order: { select: { ...SENT_CHECK_SELECT, supplierPushes: { where: { status: { in: ACTIVE_PUSH_STATUSES } }, select: { orderId: true, supplierId: true, prevExportJson: true, requestJson: true } } } } },
+    select: { order: { select: { ...SENT_CHECK_SELECT, supplierPushes: { where: { status: { in: ACTIVE_PUSH_STATUSES } }, select: { ...BONDRE_PUSH_SELECT, status: true, orderId: true, requestJson: true } } } } },
   })
   const order = row?.order
   const line = order?.lines.find(l => l.id === lineId)
@@ -763,6 +786,9 @@ async function fixDelivery(taskId: string, lineId: string): Promise<FixDelivery 
   const supplierId = exportedSupplierOf(order, line) ?? line.resolvedSupplierId
   const supplier = supplierId ? await prisma.supplier.findUnique({ where: { id: supplierId }, select: { name: true } }) : null
   const supplierName = supplier?.name ?? 'xưởng'
+  if (isBondreCorrection(cycle.reason, shipped) && bondrePushOf(order.supplierPushes.filter(p => p.status === 'CREATED'), line.shopifyLineId, supplierId, cycle.reopen.createdAt)) {
+    return { kind: 'BONDRE', supplierName }
+  }
   // The parcel already left: the old push (if any) is done, so the new design goes to the supplier by hand as a new order — never re-pushed over the old one.
   if (shipped) return { kind: 'LINK', supplierName, held: cycle.held, reship: true }
   for (const push of order.supplierPushes) {
@@ -770,6 +796,55 @@ async function fixDelivery(taskId: string, lineId: string): Promise<FixDelivery 
     if (carried ? carried.includes(line.shopifyLineId) : push.supplierId === supplierId) return { kind: 'API', supplierName }
   }
   return { kind: 'LINK', supplierName, held: cycle.held }
+}
+
+const bondreBusy = (events: TaskEvent[]) => events.some(e => e.type === BONDRE_SENDING && e.createdAt.getTime() > Date.now() - 120_000)
+
+/** The approval is durable before any remote call. A failed edit remains in the supplier queue for a checked retry. */
+export async function sendBondreFix(taskKey: string, actor: Actor, version: string): Promise<string> {
+  if (!canHandoffToSupplier(actor.role, actor.permissions)) throw new LineFixError('Cần quyền gửi xưởng để cập nhật Bondre.', 403)
+  const stale = 'Bản sửa đã thay đổi hoặc đã được xử lý. Tải lại danh sách.'
+  const task = await prisma.designTask.findUnique({
+    where: { taskKey },
+    include: { events: { select: TASK_EVENT_SELECT }, order: { select: SENT_CHECK_SELECT } },
+  })
+  const line = task?.order.lines.find(l => l.shopifyLineId === task.shopifyLineId)
+  const cycle = task && lastFixCycle(task.events)
+  if (!task || !line || task.status !== 'DONE' || version !== task.updatedAt.toISOString() || !cycle?.recheck || cycle.told
+    || (cycle.recheck.message !== BONDRE_PENDING && !isBondreCorrection(cycle.reason, isShippedOrder(task.order)))) {
+    throw new LineFixError(stale, 409)
+  }
+  const push = await bondrePushForLine(task.orderId, task.shopifyLineId, exportedSupplierOf(task.order, line), cycle.reopen.createdAt)
+  if (!push) throw new LineFixError('Không xác định được đơn Bondre gốc của dòng này.', 409)
+  const taskId = task.id
+  const attempt = await retryOnBusy(() => prisma.$transaction(async tx => {
+    const events = await tx.designTaskEvent.findMany({ where: { taskId }, select: TASK_EVENT_SELECT })
+    const current = lastFixCycle(events)
+    if (!current || current.recheck?.id !== cycle.recheck?.id || current.told) throw new LineFixError(stale, 409)
+    if (bondreBusy(events)) throw new LineFixError('Đang cập nhật Bondre. Chờ kết quả rồi tải lại.', 409)
+    return tx.designTaskEvent.create({ data: { taskId, actorId: actor.id, type: BONDRE_SENDING, message: BONDRE_PENDING } })
+  }))
+  const assertCurrent = async () => {
+    const live = await prisma.designTask.count({ where: {
+      id: taskId, taskKey, updatedAt: task.updatedAt, status: 'DONE',
+      order: { pipelineStatus: { notIn: ['CANCELLED', 'REFUNDED', 'DESIGN_REJECTED'] },
+        supplierPushes: { some: { id: push.id, status: 'CREATED', supplierOrderCode: push.supplierOrderCode } } },
+    } })
+    if (!live) throw new LineFixError(stale, 409)
+  }
+  const { updateBondreDesign, BondreDesignError } = await import('@/lib/repos/bondre-design')
+  try {
+    const po = await updateBondreDesign(taskId, push.id, assertCurrent)
+    await assertCurrent()
+    const message = `${BONDRE_VERIFIED} · ${po} · ${taskKey}`
+    await prisma.designTaskEvent.update({ where: { id: attempt.id }, data: { type: SUPPLIER_TOLD, message, createdAt: new Date() } })
+    return message
+  } catch (e) {
+    const message = e instanceof BondreDesignError || e instanceof LineFixError ? e.message
+      : 'Chưa xác nhận được file trên Bondre. Kiểm tra kết nối và trạng thái đơn rồi thử lại.'
+    await prisma.designTaskEvent.update({ where: { id: attempt.id }, data: { type: BONDRE_FAILED, message } })
+    throw new LineFixError(message, e instanceof BondreDesignError ? 409 : 502)
+  }
 }
 
 type TransitionResult = { task: TaskRow; order: { id: string; designReady: boolean; pipelineStatus: string } | null; notice?: string }
@@ -819,6 +894,7 @@ async function transitionTaskUnlocked(taskKey: string, actor: Actor, input: Tran
   const events: { type: string; message: string; actorId: string | null }[] = []
   let notice: string | null = null
   let groupNotice: string | null = null
+  let bondreFix = false
   const say = (type: string, message: string) => events.push({ type, message, actorId: actor.id })
 
   if (reopenOutsource) {
@@ -891,7 +967,10 @@ async function transitionTaskUnlocked(taskKey: string, actor: Actor, input: Tran
       notice = supplierLinkMessage(supplierLinkKind(delivery.held, task.driveFolderUrl), delivery.supplierName)
       events.push({ type: SUPPLIER_RECHECK, message: notice, actorId: null })
     }
-    if (delivery) groupNotice = supplierFixNoticeText(task.taskKey, delivery.supplierName, delivery.kind, delivery.reship === true)
+    if (delivery?.kind === 'BONDRE') {
+      bondreFix = true
+      events.push({ type: SUPPLIER_RECHECK, message: BONDRE_PENDING, actorId: null })
+    } else if (delivery) groupNotice = supplierFixNoticeText(task.taskKey, delivery.supplierName, delivery.kind, delivery.reship === true)
     data.rejectReasons = null; data.rejectNote = null
     if (accepted) events.push({ type: 'SYSTEM', message: `Duyệt khi chưa có file cho vùng: ${missing.join(', ')}`, actorId: actor.id })
   }
@@ -915,6 +994,17 @@ async function transitionTaskUnlocked(taskKey: string, actor: Actor, input: Tran
   }
   if (!opts.agent && (from === 'REJECTED' || input.to === 'CANCELLED')) {
     await cancelQueuedJobsForTask(task.id, TAKEN_OVER).catch(e => console.error(`[design agent] không huỷ được job của ${taskKey}:`, e?.message ?? e))
+  }
+  if (bondreFix) {
+    notice = `${BONDRE_PENDING}. Người có quyền gửi xưởng cập nhật tại Đã chuyển xưởng.`
+    if (canHandoffToSupplier(actor.role, actor.permissions)) {
+      try {
+        notice = await sendBondreFix(taskKey, actor, updated.updatedAt.toISOString())
+      } catch (e) {
+        notice = e instanceof LineFixError ? e.message : 'Chưa xác nhận được cập nhật Bondre. Kiểm tra trong Đã chuyển xưởng.'
+      }
+    }
+    groupNotice = `${task.taskKey} · ${notice}`
   }
   // The approval stands whatever Lark answers: the group line is a courtesy, never a step of the approval.
   if (groupNotice) await notifyGroup(groupNotice)
@@ -1058,6 +1148,7 @@ export async function addTaskNote(taskKey: string, actor: Actor, message: string
 
 /** A row of "Đã update design / Cần báo xưởng". Mirrored for the client in components/types.ts. */
 export type SupplierFixRow = {
+  bondre?: { po: string; version: string; message: string; verified: boolean; printLink: string | null }
   taskKey: string; orderId: string; orderNumber: string; storeName: string; productTitle: string; taskStatus: TaskStatus
   supplierId: string | null; supplierName: string | null
   /** Null for a line reopened before the reason was asked (#LIT5105): shown as "—". */
@@ -1136,9 +1227,11 @@ export async function listSupplierFixes(f: SupplierFixFilter = {}): Promise<Supp
       ],
     },
     select: {
-      id: true, taskKey: true, status: true, shopifyLineId: true, driveFolderUrl: true, events: { select: TASK_EVENT_SELECT },
+      id: true, taskKey: true, status: true, updatedAt: true, shopifyLineId: true, driveFolderUrl: true, events: { select: TASK_EVENT_SELECT },
       order: { select: {
         ...SENT_CHECK_SELECT, id: true, shopifyOrderNumber: true, store: { select: { shop: true, project: { select: { name: true } } } },
+        supplierPushes: { where: { status: 'CREATED' }, select: BONDRE_PUSH_SELECT },
+        artworks: { where: { kind: 'PRINT', removedAt: null }, select: { shopifyLineId: true, printArea: true, version: true, createdAt: true, driveWebViewLink: true } },
         lines: { select: { ...SENT_CHECK_SELECT.lines.select, designDriveLink: true } },
       } },
     },
@@ -1148,7 +1241,12 @@ export async function listSupplierFixes(f: SupplierFixFilter = {}): Promise<Supp
   for (const t of tasks) {
     const line = t.order.lines.find(l => l.shopifyLineId === t.shopifyLineId)
     const cycle = lastFixCycle(t.events)
-    if (!line || !cycle || (isShippedOrder(t.order) && !isReshipCycle(t.events, cycle))) continue
+    if (!line || !cycle) continue
+    const supplierId = exportedSupplierOf(t.order, line) ?? line.resolvedSupplierId
+    // Includes corrections approved before this fix, which Shopify's tracking had classified as reships.
+    const bondre = (cycle.recheck?.message === BONDRE_PENDING || isBondreCorrection(cycle.reason, isShippedOrder(t.order)))
+      ? bondrePushOf(t.order.supplierPushes, t.shopifyLineId, supplierId, cycle.reopen.createdAt) : null
+    if (!bondre && (cycle.recheck?.message === BONDRE_PENDING || (isShippedOrder(t.order) && !isReshipCycle(t.events, cycle)))) continue
     let list: Built['list']
     if (t.status === 'DONE') {
       if (!cycle.recheck) continue
@@ -1159,15 +1257,22 @@ export async function listSupplierFixes(f: SupplierFixFilter = {}): Promise<Supp
       if (!isLineExported(t.order, line)) continue
       list = 'fixing'
     }
+    const prints = bondre ? currentFiles(t.order.artworks.filter(a => a.shopifyLineId === t.shopifyLineId && !/^cut\b/i.test(a.printArea)), 'PRINT') : []
     built.push({
       list, actorIds: [cycle.reopen.actorId, cycle.told?.actorId ?? null],
       row: {
         taskKey: t.taskKey, orderId: t.order.id, orderNumber: t.order.shopifyOrderNumber, storeName: t.order.store.project?.name ?? t.order.store.shop,
         productTitle: line.productTitle, taskStatus: t.status as TaskStatus,
-        supplierId: exportedSupplierOf(t.order, line) ?? line.resolvedSupplierId, supplierName: null,
+        supplierId, supplierName: null,
+        ...(bondre && cycle.recheck ? { bondre: {
+          po: bondre.supplierOrderCode ?? bondre.externalOrderId, version: t.updatedAt.toISOString(),
+          printLink: prints.length === 1 ? prints[0].driveWebViewLink : null,
+          message: cycle.told?.message ?? inOrder(t.events).filter(e => e.type === BONDRE_FAILED && e.createdAt >= cycle.recheck!.createdAt).at(-1)?.message ?? BONDRE_PENDING,
+          verified: !!cycle.told?.message.startsWith(BONDRE_VERIFIED),
+        } } : {}),
         reason: cycle.reason, note: cycle.note, reopenedBy: null, reopenedAt: cycle.reopen.createdAt.toISOString(),
         approvedAt: cycle.recheck?.createdAt.toISOString() ?? null, toldBy: null, toldAt: cycle.told?.createdAt.toISOString() ?? null,
-        linkKind: cycle.recheck ? readSupplierLinkKind(cycle.recheck.message) : null, supplierLink: cycle.held?.link ?? null,
+        linkKind: cycle.recheck ? (bondre ? 'NEW_LINK' : readSupplierLinkKind(cycle.recheck.message)) : null, supplierLink: cycle.held?.link ?? null,
         designLink: line.designDriveLink, readyLink: folderWithFix(line.designDriveLink, t.driveFolderUrl),
         toldLink: cycle.told ? toldLinkOf(cycle.told.message) : null,
       },
@@ -1232,7 +1337,9 @@ export async function markSupplierTold(taskKey: string, actor: Actor): Promise<{
   const name = (supplierId ? await prisma.supplier.findUnique({ where: { id: supplierId }, select: { name: true } }) : null)?.name ?? 'xưởng'
   const readyLink = folderWithFix(line?.designDriveLink ?? null, task.driveFolderUrl)
   return retryOnBusy(() => prisma.$transaction(async tx => {
-    const cycle = task.status === 'DONE' ? lastFixCycle(await tx.designTaskEvent.findMany({ where: { taskId: task.id }, select: TASK_EVENT_SELECT })) : null
+    const events = await tx.designTaskEvent.findMany({ where: { taskId: task.id }, select: TASK_EVENT_SELECT })
+    if (bondreBusy(events)) throw new LineFixError('Đang cập nhật Bondre. Chờ kết quả rồi tải lại.', 409)
+    const cycle = task.status === 'DONE' ? lastFixCycle(events) : null
     if (!cycle?.recheck || cycle.told) return { changed: false }
     if (!readyLink) throw new LineFixError(FIX_NOT_IN_FOLDER_MESSAGE, 409)
     const message = readSupplierLinkKind(cycle.recheck.message) === 'SAME_FOLDER'
