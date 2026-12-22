@@ -46,14 +46,27 @@ export function settleFromDb(
 // supplier sync rather than a sheet. Those trackings exist only once the parcel shipped, so
 // these rows skip the min-age gate that protects pre-printed sheet trackings (sheet rows of the same order still wait). Each row is one
 // Shipment, so one line: a row under the bare order number is held by the plan, never read as the whole order.
+// Read in batches: Prisma does not split the filtered `shipments` relation, so about 1,000 pushes in one read pass SQLite's bind limit (P2029).
+const PUSH_BATCH = 500
+
 export async function pushedShipmentRows(storeId: string): Promise<Map<string, OrderRow[]>> {
-  const pushes = await prisma.supplierOrderPush.findMany({
-    where: { status: 'CREATED', order: { storeId } },
+  const readBatch = (after: string | null) => prisma.supplierOrderPush.findMany({
+    where: { status: 'CREATED', order: { storeId }, ...(after ? { id: { gt: after } } : {}) },
+    orderBy: { id: 'asc' },
+    take: PUSH_BATCH,
     select: {
+      id: true,
       supplierId: true,
       order: { select: { shopifyOrderNumber: true, shipments: { where: { trackingNumber: { not: null }, shopifyFulfillmentId: null }, select: { lineKey: true, trackingNumber: true, supplierId: true } } } },
     },
   })
+  const pushes: Awaited<ReturnType<typeof readBatch>> = []
+  for (let after: string | null = null; ;) {
+    const batch: Awaited<ReturnType<typeof readBatch>> = await readBatch(after)
+    pushes.push(...batch)
+    if (batch.length < PUSH_BATCH) break
+    after = batch[batch.length - 1].id
+  }
   const out = new Map<string, OrderRow[]>()
   for (const p of pushes) {
     const rows = p.order.shipments

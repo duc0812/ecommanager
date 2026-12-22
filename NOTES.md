@@ -734,3 +734,9 @@ The SKU-keyed Design Library sent LIT7072_1 (Sly) to the factory with the Huf fi
 - Tables `SkuSupplierDesign` / `SkuDesign` stay as an archive that no code reads; `DesignTask.fromLibrary` stays in the schema and is always written false.
 - "Sản phẩm" and the AUTO / Làm tay label are a different feature (what the local library covers) and stay.
 - Every deploy must keep these rules. On 12/14/2026 prod also ran uncommitted work of other sessions that is not on main: compare `/home/podmanager` with main before deploying main.
+
+## Auto Fulfilled Litzzy: vượt giới hạn tham số SQLite — 2026-12-22
+
+- Triệu chứng: 6 lượt Auto Fulfilled liên tiếp của Litzzy lỗi P2029 "query parameter limit"; Reminiso vẫn chạy nên nhìn tổng dễ bỏ sót.
+- Nguyên nhân: `pushedShipmentRows` (`src/lib/fulfillment/auto-fulfill.ts`) đọc một lượt mọi `SupplierOrderPush` CREATED của store kèm `shipments` có điều kiện lọc; Litzzy lên 1.310 lượt đẩy. Sửa: đọc theo lô 500 (`PUSH_BATCH`). Test `tests/auto-fulfill-pushed-many.integration.test.ts`.
+- Lên prod 12/22 07:59 UTC, bản cũ `.next.predeploy-autofulfill-limit-20261222`. Xem trước: 267 đơn Litzzy chờ fulfill, 6 đơn cần xem tay.
