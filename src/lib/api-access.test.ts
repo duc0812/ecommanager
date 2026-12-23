@@ -139,7 +139,7 @@ describe('PGprints API access', () => {
     expect(canCallApi(null, [], '/api/public/shineon/shipment', 'GET')).toBe('unauthenticated')
   })
 
-  it.each(['pgprints', 'merchize', 'bondre', 'printway', 'catkissfish', 'lenful', 'shineon'])('%s: order readers may preview; admins and CSV Export holders may push; only admins cancel or refresh', supplier => {
+  it.each(['pgprints', 'merchize', 'bondre', 'printway', 'catkissfish', 'lenful', 'shineon', 'pressify'])('%s: order readers may preview; admins and CSV Export holders may push; only admins cancel or refresh', supplier => {
     const path = `/api/fulfillment/${supplier}/orders/o1`
     expect(canCallApi('SUPPORT', ['fulfillment_orders'], `${path}/preview`, 'GET')).toBe('ok')
     expect(canCallApi('SUPPORT', ['fulfillment_export'], `${path}/preview`, 'GET')).toBe('ok')

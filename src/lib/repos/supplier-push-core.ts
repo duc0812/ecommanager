@@ -134,7 +134,7 @@ export async function loadOrderForPush(orderId: string) {
     include: {
       lines: { orderBy: { linePosition: 'asc' } },
       store: { include: { project: { select: { name: true } } } },
-      designTasks: { select: { shopifyLineId: true, status: true } },
+      designTasks: { select: { shopifyLineId: true, status: true, driveFolderUrl: true } },
       artworks: { where: { removedAt: null }, orderBy: { version: 'desc' } },
     },
   })
@@ -268,6 +268,7 @@ export type LineFiles = {
   prints: Array<{ area: string; publicUrl: string | null }>
   files: PreviewFile[]
   templateName: string | null
+  templateId?: string | null
   /** What the supplier gets as the product image: the newest mockup file, else the Shopify image. */
   image: string | null
   /** What the preview window shows for it. */
@@ -336,5 +337,5 @@ export async function collectLineFiles(
   let image: string | null = null
   if (baseUrl && approved && mockups[0]) image = httpsUrl(publicArtworkUrl(baseUrl, await ensurePublicToken(mockups[0].id), mockups[0]))
   image = image ?? httpsUrl(line.previewCdnUrl ?? line.imageUrl)
-  return { prints, files, templateName: template?.name ?? null, image, mockupUrl: mockups[0] ? artworkUrl(mockups[0].id) : image }
+  return { prints, files, templateName: template?.name ?? null, templateId: template?.id ?? null, image, mockupUrl: mockups[0] ? artworkUrl(mockups[0].id) : image }
 }

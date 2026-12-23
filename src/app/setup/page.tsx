@@ -9,6 +9,7 @@ import CatkissfishSetupCard from '@/components/CatkissfishSetupCard'
 import LenfulSetupCard from '@/components/LenfulSetupCard'
 import PrintpossSetupCard from '@/components/PrintpossSetupCard'
 import ToadditSetupCard from '@/components/ToadditSetupCard'
+import PressifySetupCard from '@/components/PressifySetupCard'
 import ShineonSetupCard from '@/components/ShineonSetupCard'
 import VnepacketSetupCard from '@/components/VnepacketSetupCard'
 import StoreConnectionsCard from '@/components/StoreConnectionsCard'
@@ -377,6 +378,7 @@ export default function SetupPage() {
         {block === 'fulfill' && <LenfulSetupCard />}
         {block === 'fulfill' && <PrintpossSetupCard />}
         {block === 'fulfill' && <ToadditSetupCard />}
+        {block === 'fulfill' && <PressifySetupCard />}
         {block === 'fulfill' && <ShineonSetupCard />}
         {block === 'fulfill' && <VnepacketSetupCard />}
         {block === 'fulfill' && <StoreKeysSetupCard supplier="parcelpanel" />}

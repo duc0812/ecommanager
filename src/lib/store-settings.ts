@@ -5,7 +5,7 @@ import { isLitzzyStore } from '@/lib/shopify-shop'
 export const STORE_SETTING_KEYS = [
   'pgprints.storeId', 'pgprints.secretKey', 'pgprints.defaultShipClass', 'pgprints.pushEnabled',
   'merchize.apiUrl', 'merchize.token',
-  'parcelpanel.apiKey',
+  'parcelpanel.apiKey', 'pressify.apiKey',
 ] as const
 
 export type StoreSettingKey = (typeof STORE_SETTING_KEYS)[number]

@@ -8,9 +8,10 @@ import type { SupplierApiKind } from '@/lib/handoff-shared'
 import type { ToadditPreviewInfo } from '@/lib/toaddit-shared'
 
 type Estimate = { goods: number | null; wallet: number | null; note: string }
-type Preview = PushPreview & { canAct: boolean; canSend?: boolean; estimate?: Estimate | null; toaddit?: ToadditPreviewInfo }
+type Preview = PushPreview & { canAct: boolean; canSend?: boolean; pressifyEstimate?: number; estimate?: Estimate | null; toaddit?: ToadditPreviewInfo }
 type Payload = {
   order_id: string
+  address?: Record<string, string>
   logistics?: Record<string, string>
   first_name?: string
   last_name?: string
@@ -70,6 +71,10 @@ const SUPPLIERS: Record<SupplierApiKind, SupplierCopy> = {
   catkissfish: {
     name: 'CatKissFish', settingsHint: 'Chưa lưu client_id / client_secret CatKissFish ở Setup › Fulfill', credentialsHint: 'Chưa lưu client_id / client_secret CatKissFish ở Setup › Fulfill',
     methodLabel: 'Ship', noMethod: null, chargeNote: 'CatKissFish tạo đơn, tool không tự trả tiền: đơn "Chưa thanh toán" phải trả trên catkissfish.com mới vào sản xuất',
+  },
+  pressify: {
+    name: 'Pressify', settingsHint: 'Chưa có Store API key Pressify ở Setup › Fulfill', credentialsHint: 'Chưa có Store API key Pressify cho store này',
+    methodLabel: 'Ship', noMethod: 'Standard', chargeNote: 'Pressify nhận đơn thật và có thể tự trừ ví sau 60 phút. Chỉ huỷ được trong 60 phút đầu khi đơn còn pending và chưa thanh toán.',
   },
   shineon: {
     name: 'ShineOn', settingsHint: 'Chưa lưu API token ShineOn ở Setup › Fulfill', credentialsHint: 'Chưa lưu API token ShineOn ở Setup › Fulfill',
@@ -388,7 +393,8 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
   } as Record<string, string> : undefined
   const td = supplier === 'toaddit' ? payload?.logistics : undefined
   const tdAddress: Record<string, string> | undefined = td ? { name: td.consignee, address1: td.address1, address2: td.address2, city: td.city, province_code: td.province, zip: td.postcode, country: td.countryCode, country_code: td.countryCode, phone: td.phone } : undefined
-  const address = tdAddress ?? ppAddress ?? so?.shipping_address ?? (lf ? {
+  const pf = supplier === 'pressify' ? payload?.address : undefined
+  const address = (pf ? { ...pf, address1: pf.street1, address2: pf.street2, province_code: pf.state, country_code: pf.country } as Record<string, string> : undefined) ?? tdAddress ?? ppAddress ?? so?.shipping_address ?? (lf ? {
     name: lf.name, address1: lf.line1, address2: lf.line2, city: lf.city, province_code: lf.state_code,
     zip: lf.postal, country: lf.country_code, country_code: lf.country_code, phone: lf.phone,
   } as Record<string, string> : undefined) ?? flat ?? payload?.shipping_address ?? (ckf ? {
@@ -430,8 +436,9 @@ export default function PgprintsPushModal({ orderId, supplier = 'pgprints', onCl
           <ErrorBanner msg={error} onClose={() => setError('')} />
           {loading && !preview && <p className="text-body-sm text-on-surface-variant">Đang dựng bản xem trước…</p>}
 
-          {preview && active && <PushPanel push={active} canAct={preview.canAct} busy={busy} name={name} onRefresh={refreshPush} onCancel={cancelPush} supportsCancel={supplier !== 'printposs'}
+          {preview && active && <PushPanel push={active} canAct={preview.canAct} busy={busy} name={name} onRefresh={refreshPush} onCancel={cancelPush} supportsCancel={supplier !== 'printposs' && (supplier !== 'pressify' || ['pending', 'cancelled'].includes(active.remoteStatus ?? ''))}
             release={supplier === 'shineon' && active.remoteStatus?.split(' · ')[0] === 'Tạm giữ' ? { allowed: canSend, onRelease: releasePush } : null} />}
+          {supplier === 'pressify' && active && preview?.pressifyEstimate != null && <Note tone="warn" icon="payments">Pressify tạm tính {usd(preview.pressifyEstimate)}. Tổng chi phí sẽ cập nhật sau khi thanh toán.</Note>}
           {supplier === 'toaddit' && preview && active?.status === 'CREATED' && <ToadditFileUpdate base={base} disabled={!canSend || loading} onDone={async message => { setError(''); setInfo(message); await load(); onChanged?.() }} />}
           {supplier === 'printposs' && active && <Note tone="warn" icon="info">API Printposs chưa hỗ trợ huỷ đơn. Liên hệ xưởng để huỷ và đối chiếu trước khi gửi lại.</Note>}
           {preview?.toaddit && sendable && <section className="rounded-xl border border-secondary/30 p-md space-y-md">

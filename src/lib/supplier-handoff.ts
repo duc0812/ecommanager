@@ -21,6 +21,8 @@ import { isPrintpossSupplier } from '@/lib/printposs-shared'
 import { getPrintpossSettings } from '@/lib/printposs-settings'
 import { isToadditSupplier } from '@/lib/toaddit-shared'
 import { getToadditSettings, hasToadditCredentials } from '@/lib/toaddit-settings'
+import { isPressifySupplier } from '@/lib/pressify'
+import { pressifyStores } from '@/lib/pressify-settings'
 import { isShineonSupplier } from '@/lib/shineon'
 import { getShineonSettings, hasShineonKey } from '@/lib/shineon-settings'
 import { ACTIVE_PUSH_STATUSES, activePushByOrder, logHandoffEvent } from '@/lib/repos/push-export'
@@ -50,12 +52,13 @@ const KEYED_API_SUPPLIERS = [
   { kind: 'lenful' as const, matches: isLenfulSupplier },
   { kind: 'printposs' as const, matches: isPrintpossSupplier },
   { kind: 'toaddit' as const, matches: isToadditSupplier },
+  { kind: 'pressify' as const, matches: isPressifySupplier },
   { kind: 'shineon' as const, matches: isShineonSupplier },
 ]
 
-async function liveApiKeys(): Promise<Record<'bondre' | 'printway' | 'catkissfish' | 'lenful' | 'printposs' | 'toaddit' | 'shineon', boolean>> {
-  const [bondre, printway, catkissfish, lenful, printposs, toaddit, shineon] = await Promise.all([getBondreSettings(), getPrintwaySettings(), getCatkissfishSettings(), getLenfulSettings(), getPrintpossSettings(), getToadditSettings(), getShineonSettings()])
-  return { bondre: hasBondreAccount(bondre), printway: !!printway.token, catkissfish: hasCatkissfishAccount(catkissfish), lenful: hasLenfulKey(lenful), printposs: !!printposs.token, toaddit: hasToadditCredentials(toaddit), shineon: hasShineonKey(shineon) }
+async function liveApiKeys() {
+  const [bondre, printway, catkissfish, lenful, printposs, toaddit, shineon, pressify] = await Promise.all([getBondreSettings(), getPrintwaySettings(), getCatkissfishSettings(), getLenfulSettings(), getPrintpossSettings(), getToadditSettings(), getShineonSettings(), pressifyStores()])
+  return { bondre: hasBondreAccount(bondre), printway: !!printway.token, catkissfish: hasCatkissfishAccount(catkissfish), lenful: hasLenfulKey(lenful), printposs: !!printposs.token, toaddit: hasToadditCredentials(toaddit), shineon: hasShineonKey(shineon), pressify: new Set(pressify.filter(s => s.apiKeyMasked).map(s => s.id)) }
 }
 
 const OPEN_TASK = { status: { notIn: ['DONE', 'CANCELLED'] } }
@@ -283,8 +286,9 @@ export async function handoffStates(orders: StateOrder[]): Promise<Map<string, H
     const merchizeOpen = mzLines.some(isReady)
     const keyedLines = keyed.map(k => {
       const lines = k.supplier ? productLines.filter(l => l.resolvedSupplierId === k.supplier!.id) : []
-      const apiLines = k.live ? lines : []
-      return { ...k, lines, apiLines, open: apiLines.some(isReady) }
+      const live = k.live instanceof Set ? !!k.supplier?.isActive && k.live.has(o.storeId) : k.live
+      const apiLines = live ? lines : []
+      return { ...k, live, lines, apiLines, open: apiLines.some(isReady) }
     })
     const sheetOpen = productLines.some(l => !!l.resolvedSupplierId && sheetSupplierIds.has(l.resolvedSupplierId) && isReady(l))
     // Merchize has no CSV route (owner 11/04/2026): its lines go by API, and only another supplier's lines can wait for an export.
@@ -582,7 +586,7 @@ export async function listHandoffTabs(f: { q?: string } = {}): Promise<HubTab[]>
   const pgprintsLive = pgprintsKeys.some(h => !!credentialsOf(h.settings))
   const channelOf = (s: { code: string; apiType: string | null }): HubChannel =>
     enabledChannelFor(channels, s) ? 'SHEET'
-      : isMerchizeSupplier(s) || (isPgprintsSupplier(s) && pgprintsLive) || KEYED_API_SUPPLIERS.some(k => k.matches(s) && liveKeys[k.kind]) ? 'API' : 'CSV'
+      : isMerchizeSupplier(s) || (isPgprintsSupplier(s) && pgprintsLive) || KEYED_API_SUPPLIERS.some(k => k.matches(s) && (k.kind === 'pressify' ? liveKeys.pressify.size > 0 : liveKeys[k.kind])) ? 'API' : 'CSV'
   const ids = Array.from(new Set([...Array.from(tally.keys()), ...suppliers.map(s => s.id)]))
   const tabs = ids.map((id): HubTab => {
     const s = byId.get(id)

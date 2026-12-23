@@ -24,6 +24,7 @@ const empty = {
 }
 
 const suggestedFulfillments = [
+  { name: 'Pressify', code: 'pressify', note: 'Lưu Store API key và ghép SKU tại Setup › Fulfill › Pressify.' },
   { name: 'BurgerPrints', code: 'burgerprints', note: 'BurgerPrints fulfillment integration.' },
   { name: 'Customcat', code: 'customcat', note: 'Customcat fulfillment integration.' },
   { name: 'Dreamship', code: 'dreamship', note: 'Dreamship fulfillment integration.' },
@@ -89,7 +90,7 @@ export default function SuppliersPage() {
       body: JSON.stringify({
         name: item.name,
         code: item.code,
-        apiType: null,
+        apiType: item.code === 'pressify' ? 'pressify' : null,
         currency: 'USD',
         firstItemShipFee: 0,
         additionalItemShipFee: 0,
@@ -100,7 +101,7 @@ export default function SuppliersPage() {
     const created = await res.json()
     setBusy(false)
     if (!res.ok) { setError(created.error || 'Cannot create supplier'); return }
-    window.location.href = `${basePath}/${created.id}`
+    window.location.href = item.code === 'pressify' ? '/setup?block=fulfill#pressify' : `${basePath}/${created.id}`
   }
 
   const startEdit = (s: Supplier) => {
@@ -180,6 +181,7 @@ export default function SuppliersPage() {
                   <option value="printify">Printify</option>
                   <option value="printposs">Printposs</option>
                   <option value="toaddit">Toaddit</option>
+                  <option value="pressify">Pressify</option>
                   <option value="shineon">ShineOn</option>
                 </select>
               </div>
@@ -241,6 +243,7 @@ export default function SuppliersPage() {
                       </button>
                     ) : (
                       <>
+                        {supplier!.code.toLowerCase() === 'pressify' && <a href="/setup?block=fulfill#pressify" className="px-md py-sm rounded-lg border text-label-md">Kết nối API</a>}
                         <a href={`${basePath}/${supplier!.id}`} className="bg-secondary text-on-secondary px-lg py-sm rounded-lg text-label-md">
                           Setup
                         </a>
