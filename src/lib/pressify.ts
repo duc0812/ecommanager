@@ -15,7 +15,7 @@ export class PressifyError extends Error {
 export type Variant = { variant_id: number; product_id: number; sku: string; product_name: string; style: string; size: string; color: string }
 export type PrintSize = { side: string; width: number; height: number }
 export type LineItem = {
-  variant_id: number; quantity: number
+  variant_id: number; quantity: number; product_name: string
   mockup?: string; mockup_back?: string; mockup_sleeve_left?: string; mockup_sleeve_right?: string
   print_files: { key: string; url: string }[]
 }
@@ -88,6 +88,11 @@ export async function printSizes(v: Variant): Promise<PrintSize[]> {
     // Pressify lists a back template for some hats but explicitly rules out a back print on hats.
     if (side === 'back' && /\bhat\b/i.test(v.style)) return []
     const width = Number(t.width), height = Number(t.height)
+    // The API lists the T-shirt sleeve (1300x1300) for hoodies and sweatshirts too; Pressify's print sheet asks for a
+    // long one and staff return the square file as "wrongsize" (order 3097252, ticket #38839).
+    if (side?.startsWith('sleeve_') && width === 1300 && height === 1300 && /hoodie|sweatshirt/i.test(v.style)) {
+      return [{ side, width, height: 5100 }, { side, width, height: 5400 }]
+    }
     return side && positive(width) && positive(height) ? [{ side, width, height }] : []
   })
   if (!sizes.length) throw new PressifyError(`Chưa xác định được khổ in Pressify cho ${v.sku}`)

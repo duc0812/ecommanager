@@ -29,6 +29,7 @@ let mode: 'ok' | 'timeout' | 'rejected' | 'duplicate' | 'cancel-refused' | 'non-
 let creates: any[]
 let missingSku = false
 let emptySizes = false
+let garment: { product_name: string; style?: string } | null = null
 let cancellations = 0
 
 async function user(role: 'ADMIN' | 'SUPERADMIN') {
@@ -90,6 +91,7 @@ beforeEach(async () => {
   creates = []
   missingSku = false
   emptySizes = false
+  garment = null
   cancellations = 0
   mode = 'ok'
   remote = { id: 2468, payment_status: 'unpaid', fulfill_status: 'pending', items: [{ variant_id: 102, quantity: 2 }] }
@@ -97,7 +99,7 @@ beforeEach(async () => {
     const { url, params, data, method } = config
     const path = new URL(url).pathname
     const response = (data: any, status = 200) => ({ data, status }) as any
-    if (path === '/api/products') return response({ data: [missingSku ? { ...variant, sku: null, variant_id: 3264, product_name: 'White Mug' } : variant] })
+    if (path === '/api/products') return response({ data: [missingSku ? { ...variant, sku: null, variant_id: 3264, product_name: 'White Mug' } : { ...variant, ...garment }] })
     if (path === '/api/product-templates/1' && emptySizes) return response({ data: [] })
     if (path === '/api/product-templates/1' && params.size === 'L') return response({ data: [
       { side: 'front', width: 4500, height: 5100 }, { side: 'front', width: 4500, height: 5400 },
@@ -181,6 +183,58 @@ describe('Pressify settings and catalog', () => {
 })
 
 describe('Pressify handoff', () => {
+  it.each([
+    ['Unisex Hoodie G18500', 'Hoodie'], ['Unisex Crewneck Sweatshirt G18000', 'Sweatshirt'], ['Washed Hoodie LST004', 'Washed Hoodie'],
+  ])('asks for the long sleeve print on %s although the API lists 1300x1300', async (product_name, style) => {
+    garment = { product_name, style }
+    const id = await fixture()
+    const sleeve = { orderId: id, printArea: 'Left Sleeve' }
+    const short = await get(id)
+    expect(short.canPush).toBe(false)
+    expect(short.issues.filter((i: any) => i.code === 'PRINT_SIZE').map((i: any) => i.message)).toEqual([
+      expect.stringContaining('Left Sleeve cần khổ 1300×5100 hoặc 1300×5400 px'),
+    ])
+    for (const heightPx of [5100, 5400]) {
+      await prisma.designArtwork.updateMany({ where: sleeve, data: { heightPx } })
+      expect((await get(id)).canPush).toBe(true)
+    }
+  })
+
+  it('keeps the square sleeve print on T-shirts', async () => {
+    garment = { product_name: 'Unisex T-shirt G5000', style: 'T-shirt' }
+    const id = await fixture()
+    expect((await get(id)).canPush).toBe(true)
+    await prisma.designArtwork.updateMany({ where: { orderId: id, printArea: 'Left Sleeve' }, data: { heightPx: 5100 } })
+    expect((await get(id)).issues.map((i: any) => i.code)).toContain('PRINT_SIZE')
+  })
+
+  it('includes each shop product_name in the preview, saved request and Pressify order', async () => {
+    const id = await fixture(2)
+    await prisma.orderLine.updateMany({ where: { orderId: id, linePosition: 1 }, data: { productTitle: '  Red Accent Mug 15oz  ' } })
+    await prisma.orderLine.updateMany({ where: { orderId: id, linePosition: 2 }, data: { productTitle: '   ' } })
+    const p = await get(id)
+    const names = p.lines.map((line: { linePosition: number }) => line.linePosition === 1 ? 'Red Accent Mug 15oz' : variant.product_name)
+    expect(names).toHaveLength(2)
+    expect(p.payload.line_items.map((item: any) => item.product_name)).toEqual(names)
+    expect((await push(id, p.payloadHash)).status).toBe(200)
+    expect(creates[0].line_items).toEqual(p.payload.line_items)
+    expect(JSON.parse((await row(id)).requestJson).line_items).toEqual(p.payload.line_items)
+  })
+
+  it.each([
+    [null, ''],
+    ['', ''],
+    ['   ', ''],
+    ['  Apt 4-B  ', 'Apt 4-B'],
+  ] as const)('keeps street2 in the preview and request for address line 2 = %j', async (shippingAddress2, street2) => {
+    const id = await fixture()
+    await prisma.order.update({ where: { id }, data: { shippingAddress2 } })
+    const p = await get(id)
+    expect(p.payload.address).toMatchObject({ street1: '123 Main St', street2 })
+    expect((await push(id, p.payloadHash)).status).toBe(200)
+    expect(creates[0].address).toEqual(p.payload.address)
+  })
+
   it('previews the actual body without secrets, enforces confirmation and detects a stale address', async () => {
     const id = await fixture()
     const p = await get(id)

@@ -62,7 +62,9 @@ async function prepare(order: NonNullable<Awaited<ReturnType<typeof loadOrderFor
     || order.shippingState?.trim() || ''
   const address = {
     name: order.shippingName?.trim() || order.customerName?.trim() || '',
-    street1: order.shippingAddress1?.trim() || '', street2: order.shippingAddress2?.trim() || undefined,
+    street1: order.shippingAddress1?.trim() || '',
+    // Pressify reads street2 even when the recipient has no second address line.
+    street2: order.shippingAddress2?.trim() ?? '',
     city: order.shippingCity?.trim() || '', state, zip: order.shippingZip?.trim() || '', country: country || '',
     phone: order.shippingPhone?.trim() || undefined,
   }
@@ -121,7 +123,12 @@ async function prepare(order: NonNullable<Awaited<ReturnType<typeof loadOrderFor
         warning('LOCAL_SIZE', `${refId} · Pressify chưa công bố khổ in. Đối chiếu theo rập đã gán cho SKU “${found.templateName}”.`, refId)
       }
     }
-    const item: LineItem = { variant_id: id, quantity: l.qty, print_files: [] }
+    const item: LineItem = {
+      variant_id: id, quantity: l.qty,
+      // Pressify reads product_name unconditionally, including for variants without a text SKU.
+      product_name: l.productTitle?.trim() || hit?.variant.product_name || hit?.variant.sku || `PF-${id}`,
+      print_files: [],
+    }
     for (const file of found.files) {
       if (!file.artworkId) continue
       if (file.mimeType !== 'image/png' || !file.publicUrl?.startsWith('https://')) {
